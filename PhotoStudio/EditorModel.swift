@@ -1023,8 +1023,9 @@ final class EditorModel: ObservableObject {
         guard bodies == nil, let prev = preview else { return }
         let cg = prev.cgImage()
         let t0 = CFAbsoluteTimeGetCurrent()
-        bodies = BodyAnalyzer.detect(cg)
-        record("Body pose (\(bodies?.count ?? 0) found)", (CFAbsoluteTimeGetCurrent() - t0) * 1000)
+        bodies = BodyAnalyzer.detect(cg, faces: faces.map(\.box))
+        let error = BodyAnalyzer.lastError.map { ", Vision error: \($0)" } ?? ""
+        record("Body pose (\(bodies?.count ?? 0) found\(error))", (CFAbsoluteTimeGetCurrent() - t0) * 1000)
     }
 
     // MARK: Blur (find the people once per photo)

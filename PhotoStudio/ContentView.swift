@@ -1232,8 +1232,11 @@ struct ContentView: View {
         let f = bodyOption
         let value = model[keyPath: f.value]
         let edited = abs(value) > 0.001
+        let bodies = model.bodies ?? []
         let noBody = model.bodies?.isEmpty == true
-        let unavailable = model.busy != nil || noBody
+        // Each slider needs its own part of a person: a waist in the photo, a thigh, or hips with legs below.
+        let missingPart: String? = noBody || model.bodies == nil ? nil : f.missing(in: bodies)
+        let unavailable = model.busy != nil || noBody || missingPart != nil
         let oneWay = f.range.lowerBound == 0
         let valueLabel = oneWay ? String(Int((value * 100).rounded())) : ValueSlider.label(value)
         let binding = Binding(get: { model[keyPath: f.value] }, set: { model[keyPath: f.value] = $0 })
@@ -1283,6 +1286,8 @@ struct ContentView: View {
                             HintText("Available when processing finishes")
                         } else if noBody {
                             HintText("No person found in this photo")
+                        } else if let missingPart {
+                            HintText(missingPart)
                         } else if f == .taller && room < 0.3 {
                             HintText("Needs some floor below the feet to stretch into")
                         } else {
@@ -1715,6 +1720,15 @@ private enum BodyOption: String, CaseIterable, Identifiable {
     }
 
     var range: ClosedRange<Float> { self == .taller ? 0...1 : -1...1 }
+
+    /// Why this slider can't act on anyone in `bodies`, or nil when it can.
+    func missing(in bodies: [BodyGeometry]) -> String? {
+        switch self {
+        case .waist: return bodies.contains(where: \.hasWaist) ? nil : "The waist isn't in this photo"
+        case .legs: return bodies.contains(where: \.hasThigh) ? nil : "Legs aren't in this photo"
+        case .taller: return bodies.contains(where: \.hasLegs) ? nil : "Needs the hips and legs in the photo"
+        }
+    }
 
     var directions: (negative: String, positive: String) {
         switch self {
