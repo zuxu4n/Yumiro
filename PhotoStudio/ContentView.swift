@@ -28,6 +28,7 @@ struct ContentView: View {
     @State private var subtabs: [FaceArea: String] = [:]  // the subtab picked in each main tab
     @State private var retouchArea: RetouchArea = .skin   // Retouch's category shown, and its picked option in each
     @State private var retouchSubtabs: [RetouchArea: String] = [:]
+    @State private var bodyOption: BodyOption = .waist   // the Body slider shown
     @State private var reshapeDrag: Bool?      // Reshape on: nil until the finger moves, then true (pushing a face) or false (panning)
     @State private var positionDrag: Bool?     // Position shown: nil until the finger moves, then true (moving the oval) or false (panning)
     @State private var paintDrag: Bool?        // Heal › Brush or Erase: nil until the finger moves, then true (painting) or false (panning)
@@ -119,7 +120,7 @@ struct ContentView: View {
             canvas
             toolPanel
                 .padding(.horizontal, Space.l)
-                .padding(.top, model.tool == .face || model.tool == .reshape || model.tool == .retouch ? Space.s : Space.m)
+                .padding(.top, [.face, .reshape, .retouch, .body].contains(model.tool) ? Space.s : Space.m)
                 .padding(.bottom, Space.m)
                 .frame(maxWidth: .infinity, minHeight: 184, alignment: .center)
             Divider()
@@ -638,6 +639,7 @@ struct ContentView: View {
         case .blur: return model.blur > 0.001 || model.background != .off
         case .heal: return false
         case .face: return model.faceSlidersMoved
+        case .body: return !model.bodyShape.isOff
         case .reshape: return model.selectedHasPushes
         case .adjust: return !model.adjust.isOff
         }
@@ -678,6 +680,8 @@ struct ContentView: View {
                 smoothPanel
             case .retouch:
                 retouchPanel
+            case .body:
+                bodyPanel
             case .blur:
                 ModeTabs(items: BlurPanel.allCases, selection: Binding(get: { model.blurPanel }, set: { model.showBlurPanel($0) }),
                          title: { $0 == .remove ? "Remove" : $0.rawValue })
@@ -794,6 +798,9 @@ struct ContentView: View {
         .onChange(of: model.brightEyes) { _, _ in model.renderPreview() }
         .onChange(of: model.tone) { _, _ in model.renderPreview() }
         .onChange(of: model.blemish) { _, _ in model.renderPreview() }
+        .onChange(of: model.bodyWaist) { _, _ in model.renderPreview() }
+        .onChange(of: model.bodyLegs) { _, _ in model.renderPreview() }
+        .onChange(of: model.bodyTaller) { _, _ in model.renderPreview() }
         .onChange(of: model.wrinkles) { _, _ in model.renderPreview() }
         .onChange(of: model.underEyes) { _, _ in model.renderPreview() }
         .onChange(of: model.blur) { _, _ in model.renderPreview() }
@@ -1213,6 +1220,92 @@ struct ContentView: View {
         }
     }
 
+    // MARK: Body
+
+    /// One rail of options and Face's focused slider row. The sliders change every person found.
+    private var bodyPanel: some View {
+        let f = bodyOption
+        let value = model[keyPath: f.value]
+        let edited = abs(value) > 0.001
+        let noBody = model.bodies?.isEmpty == true
+        let unavailable = model.busy != nil || noBody
+        let oneWay = f.range.lowerBound == 0
+        let valueLabel = oneWay ? String(Int((value * 100).rounded())) : ValueSlider.label(value)
+        let binding = Binding(get: { model[keyPath: f.value] }, set: { model[keyPath: f.value] = $0 })
+        let room = f == .taller ? BodyAnalyzer.tallerRoom(bodies: model.bodies ?? [], height: Int(model.previewSize.height)) : 1
+
+        return VStack(alignment: .leading, spacing: 0) {
+            FaceNavigationRail {
+                HStack(spacing: Space.xs) {
+                    ForEach(BodyOption.allCases) { o in
+                        faceNavigationButton(o.rawValue, selected: o == bodyOption, edited: abs(model[keyPath: o.value]) > 0.001, category: true) {
+                            bodyOption = o
+                        }
+                    }
+                }
+            }
+            .sensoryFeedback(.selection, trigger: bodyOption)
+
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack(spacing: Space.s) {
+                    ValueSlider(value: binding, range: f.range, reset: 0, editing: { editing in
+                        sliding = editing
+                        model.sliderEditing(editing)
+                    }, showsValue: false)
+                    .overlay(alignment: oneWay ? .bottomLeading : .bottom) {
+                        Capsule().fill(unavailable ? Color(.tertiaryLabel) : Color.secondary)
+                            .frame(width: 1.5, height: 9).padding(.bottom, 1)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                    .disabled(unavailable)
+                    .accessibilityLabel("Body, \(f.rawValue)")
+                    .accessibilityValue(valueLabel + (edited ? "" : ", neutral"))
+                    .accessibilityHint(f.explanation)
+
+                    adjustmentValueBadge(valueLabel, edited: edited, unavailable: unavailable)
+
+                    adjustmentResetControl(label: "Reset Body \(f.rawValue)", disabled: !edited || unavailable) {
+                        model.sliderEditing(true)
+                        model[keyPath: f.value] = 0
+                        model.sliderEditing(false)
+                    }
+                }
+                .frame(height: FaceControlLayout.rowHeight)
+
+                HStack(alignment: .top, spacing: 0) {
+                    Group {
+                        if model.busy != nil {
+                            HintText("Available when processing finishes")
+                        } else if noBody {
+                            HintText("No person found in this photo")
+                        } else if f == .taller && room < 0.3 {
+                            HintText("Needs some floor below the feet to stretch into")
+                        } else {
+                            HStack(alignment: .top, spacing: Space.xs) {
+                                Text(f.directions.negative)
+                                Spacer(minLength: Space.xs)
+                                Text(f.directions.positive).multilineTextAlignment(.trailing)
+                            }
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    PanelTextButton(title: "Reset all") {
+                        model.sliderEditing(true)
+                        model.bodyWaist = 0; model.bodyLegs = 0; model.bodyTaller = 0
+                        model.sliderEditing(false)
+                    }
+                    .disabled(model.bodyShape.isOff || model.busy != nil)
+                    .frame(width: FaceControlLayout.accessoryWidth, alignment: .trailing)
+                    .accessibilityHint("Returns waist, legs and height to the original")
+                }
+                .frame(minHeight: FaceControlLayout.footerHeight)
+            }
+        }
+    }
+
     // MARK: Retouch
 
     /// Retouch reuses Face's stacked rails and focused slider: a category, its options, one slider.
@@ -1551,7 +1644,7 @@ struct ContentView: View {
 
 extension Tool {
     /// The tool bar's groups: fix and frame the photo, beauty, then remove and replace.
-    static let groups: [[Tool]] = [[.enhance, .adjust], [.smooth, .retouch, .face, .reshape], [.heal, .blur]]
+    static let groups: [[Tool]] = [[.enhance, .adjust], [.smooth, .retouch, .face, .body, .reshape], [.heal, .blur]]
 
     var icon: String {
         switch self {
@@ -1561,6 +1654,7 @@ extension Tool {
         case .blur: return "person.and.background.dotted"
         case .heal: return "bandage"
         case .face: return "face.smiling"
+        case .body: return "figure.stand"
         case .reshape: return "hand.draw"
         case .adjust: return "slider.horizontal.3"
         }
@@ -1575,6 +1669,7 @@ extension Tool {
         case .blur: return "Blur or remove"
         case .heal: return "Spots and people"
         case .face: return "Reshape features"
+        case .body: return "Waist, legs, height"
         case .reshape: return "Push by hand"
         case .adjust: return "Crop and light"
         }
@@ -1589,6 +1684,38 @@ private enum FaceControlLayout {
     static let valueRadius: CGFloat = 10
     static let footerHeight: CGFloat = 28
     static let accessoryWidth: CGFloat = valueWidth + rowHeight + 2 * Space.s
+}
+
+/// The Body tool's sliders.
+private enum BodyOption: String, CaseIterable, Identifiable {
+    case waist = "Waist", legs = "Legs", taller = "Taller"
+    var id: String { rawValue }
+
+    var value: ReferenceWritableKeyPath<EditorModel, Float> {
+        switch self {
+        case .waist: return \.bodyWaist
+        case .legs: return \.bodyLegs
+        case .taller: return \.bodyTaller
+        }
+    }
+
+    var range: ClosedRange<Float> { self == .taller ? 0...1 : -1...1 }
+
+    var directions: (negative: String, positive: String) {
+        switch self {
+        case .waist: return ("Wider", "Slimmer")
+        case .legs: return ("Fuller", "Slimmer")
+        case .taller: return ("Original", "Taller")
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .waist: return "Narrows or widens the waist of everyone found. Right is slimmer."
+        case .legs: return "Narrows or widens the thighs and calves. Right is slimmer."
+        case .taller: return "Lengthens the legs from the hips to the feet, using the floor below the feet."
+        }
+    }
 }
 
 /// Retouch's categories and their options. Each option is one of the selected face's colour changes.

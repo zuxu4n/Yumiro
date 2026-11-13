@@ -84,7 +84,18 @@ kernel void faceWarp(texture2d<float, access::sample> src [[texture(0)]],
     // its shape and the hair and background around it bend smoothly. At up to 10% they can't fold.
     for (uint k = 0; k < count; k++) {
         WarpOp op = ops[k];
-        if (op.kind > 5.5) { k += uint(op.pad); continue; }   // a run of translates: not needed here
+        if (op.kind > 5.5 && op.kind < 6.5) { k += uint(op.pad); continue; }   // a run of translates: not needed here
+        if (op.kind > 6.5) {
+            // Body › Taller (kind 7): rows from c down to r along m move down by up to s * pad (pad = hips to feet),
+            // most at the feet and none at c or r, so the legs stretch and the floor below the feet makes room.
+            float a = dot(p - op.c, op.m);
+            if (a > 0.0 && a < op.r) {
+                float t = a / op.r, t0 = clamp(op.pad / op.r, 0.05, 0.95);
+                float phi = t < t0 ? smoothstep(0.0, t0, t) : 1.0 - smoothstep(t0, 1.0, t);
+                p -= op.m * (op.s * op.pad * phi);
+            }
+            continue;
+        }
         if (op.kind < 3.5 || op.kind > 4.5) continue;
         float2 d = p - op.c;
         float a = dot(d, op.m);
@@ -98,6 +109,7 @@ kernel void faceWarp(texture2d<float, access::sample> src [[texture(0)]],
     float runW = 0.0, runGroup = -1.0;
     for (uint k = 0; k < count; k++) {
         WarpOp op = ops[k];
+        if (op.kind > 6.5) continue;           // Body › Taller, done above
         if (op.kind > 5.5) {                   // a run's skip marker: finish the run before, skip this one if too far
             if (runW > 0.0) q -= run / max(1.0, runW);
             run = 0.0; runW = 0.0; runGroup = -1.0;
@@ -126,7 +138,7 @@ kernel void faceWarp(texture2d<float, access::sample> src [[texture(0)]],
     // They come after the translates, so Width adds to Slim jawline instead of being averaged with it.
     for (uint k = 0; k < count; k++) {
         WarpOp op = ops[k];
-        if (op.kind > 5.5) { k += uint(op.pad); continue; }
+        if (op.kind > 5.5) { if (op.kind < 6.5) k += uint(op.pad); continue; }
         if (op.kind < 2.5 || op.kind > 3.5) continue;
         float2 d = q - op.c;
         float a = dot(d, op.m);
@@ -137,7 +149,7 @@ kernel void faceWarp(texture2d<float, access::sample> src [[texture(0)]],
     }
     for (uint k = 0; k < count; k++) {
         WarpOp op = ops[k];
-        if (op.kind > 5.5) { k += uint(op.pad); continue; }
+        if (op.kind > 5.5) { if (op.kind < 6.5) k += uint(op.pad); continue; }
         if (op.kind < 0.5 || op.kind > 1.5) continue;  // bulge only
         float2 d = q - op.c;
         float dd = dot(d, d);

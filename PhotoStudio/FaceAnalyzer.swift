@@ -78,7 +78,7 @@ struct WarpOp {
     var c: SIMD2<Float>      // centre (pixels)
     var r: Float             // radius (pixels)
     var kind: Float          // 0 = translate, 1 = bulge, 2 = Reshape push, 3 = squeeze, 4 = scale, 5 = Perspective translate,
-                             // 6 = skip marker (the next `pad` handles all lie within r of c)
+                             // 6 = skip marker (the next `pad` handles all lie within r of c), 7 = Body › Taller stretch (BodyShape.swift)
     var m: SIMD2<Float>      // translate: displacement (pixels); squeeze and scale: the unit axis r is measured along
     var s: Float             // bulge, squeeze or scale: strength; translate: its slider's group (see TranslateGroup)
     var pad: Float = 0       // squeeze and scale: reach along the other axis (pixels; r is the reach along m)

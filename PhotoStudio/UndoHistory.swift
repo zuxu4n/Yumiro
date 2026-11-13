@@ -36,6 +36,7 @@ struct UndoStep {
     var blurEdits: MatteEdits       // Blur's hand-painted fixes to them
     var background: BackgroundChoice
     var adjust: Adjustments         // crop, turn and the light and colour sliders
+    var body: BodyShape             // the Body sliders
 }
 
 /// Undo and redo steps, newest last. Old undo steps are dropped once the saved pixels pass `maxBytes`, so a long

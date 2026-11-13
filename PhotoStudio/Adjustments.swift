@@ -26,6 +26,7 @@ enum CropRatio: String, CaseIterable, Identifiable {
 
 /// The Adjust settings, the same for photos and videos: crop, turn, flip and straighten, then light and colour.
 struct Adjustments: Equatable {
+    var auto: Float = 0         // 0...1, how much of Auto (AutoTone, found from the photo) is faded in
     var brightness: Float = 0   // -1...1
     var contrast: Float = 0     // -1...1
     var saturation: Float = 0   // -1...1
@@ -39,8 +40,9 @@ struct Adjustments: Equatable {
     var straighten: Float = 0   // -1...1 = 15 degrees anticlockwise...clockwise, zoomed in so no corner shows
 
     static let maxStraighten: Double = 15   // degrees
+    static let autoStart: Float = 0.7       // what one tap on Auto gives
 
-    var colorOff: Bool { abs(brightness) <= 0.001 && abs(contrast) <= 0.001 && abs(saturation) <= 0.001 && abs(warmth) <= 0.001 }
+    var colorOff: Bool { auto <= 0.001 && abs(brightness) <= 0.001 && abs(contrast) <= 0.001 && abs(saturation) <= 0.001 && abs(warmth) <= 0.001 }
     var geometryOff: Bool { turns % 4 == 0 && !flipped && !flippedV && abs(straighten) <= 0.001 }
     var shapeOff: Bool { crop == .original && geometryOff }
     var isOff: Bool { colorOff && shapeOff }
@@ -107,9 +109,11 @@ struct Adjustments: Equatable {
 
     /// `img` with the settings applied, its extent at the origin. `shape: false` leaves out the crop, turn, flip and
     /// straighten; `crop: false` leaves out only the crop (the Crop tool draws its frame over the whole picture).
-    func apply(_ img: CIImage, shape: Bool = true, crop: Bool = true) -> CIImage {
+    /// `autoTone` is Auto's change for this photo; without it Auto is left out.
+    func apply(_ img: CIImage, shape: Bool = true, crop: Bool = true, autoTone: AutoTone? = nil) -> CIImage {
         var out = img
         if !colorOff {
+            if auto > 0.001, let autoTone { out = autoTone.apply(out, strength: auto) }
             if abs(brightness) > 0.001 {
                 // Lifts or lowers the middle tones along a curve, so black stays black and white stays white
                 // (adding the same amount everywhere made the photo look washed out).
@@ -169,9 +173,9 @@ struct Adjustments: Equatable {
     private static let context = CIContext(mtlDevice: GPU.shared.device)
 
     /// A CGImage with the settings applied, keeping any see-through parts.
-    func apply(_ cg: CGImage, shape: Bool = true, crop: Bool = true) -> CGImage {
+    func apply(_ cg: CGImage, shape: Bool = true, crop: Bool = true, autoTone: AutoTone? = nil) -> CGImage {
         guard !(colorOff && (!shape || shapeOff)) else { return cg }
-        let out = apply(CIImage(cgImage: cg), shape: shape, crop: crop)
+        let out = apply(CIImage(cgImage: cg), shape: shape, crop: crop, autoTone: autoTone)
         return Adjustments.context.createCGImage(out, from: out.extent, format: .RGBA8, colorSpace: cg.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!) ?? cg
     }
 }
@@ -184,13 +188,14 @@ enum CropHandle: Equatable {
 
 /// The tools inside Adjust, in the order of the tool row.
 enum AdjustTool: String, CaseIterable, Identifiable {
-    case crop = "Crop", rotate = "Rotate", brightness = "Brightness", contrast = "Contrast", saturation = "Saturation", warmth = "Warmth"
+    case crop = "Crop", rotate = "Rotate", auto = "Auto", brightness = "Brightness", contrast = "Contrast", saturation = "Saturation", warmth = "Warmth"
     var id: String { rawValue }
 
     var icon: String {
         switch self {
         case .crop: return "crop"
         case .rotate: return "crop.rotate"
+        case .auto: return "wand.and.rays"
         case .brightness: return "sun.max"
         case .contrast: return "circle.lefthalf.filled"
         case .saturation: return "drop.halffull"
@@ -201,6 +206,7 @@ enum AdjustTool: String, CaseIterable, Identifiable {
     /// The light or colour value this tool's slider moves.
     var value: WritableKeyPath<Adjustments, Float>? {
         switch self {
+        case .auto: return \.auto
         case .brightness: return \.brightness
         case .contrast: return \.contrast
         case .saturation: return \.saturation
@@ -208,6 +214,15 @@ enum AdjustTool: String, CaseIterable, Identifiable {
         case .crop, .rotate: return nil
         }
     }
+
+    /// Auto goes from off to full; the others from less to more, with none in the middle.
+    var range: ClosedRange<Float> { self == .auto ? 0...1 : -1...1 }
+
+    /// The value as shown: Auto 0...100, the others −100...+100.
+    func label(_ v: Float) -> String { self == .auto ? "\(Int((v * 100).rounded()))" : ValueSlider.label(v) }
+
+    /// Tools only the photo editor has (Auto needs the photo to look at).
+    var photoOnly: Bool { self == .auto }
 
     func isChanged(_ a: Adjustments) -> Bool {
         switch self {
@@ -369,7 +384,7 @@ struct AdjustPanel<Accessory: View>: View {
     /// The tools inside Adjust; the picked one is in the accent colour, and a dot marks a changed one.
     private var toolRow: some View {
         HStack(spacing: 0) {
-            ForEach(AdjustTool.allCases) { t in
+            ForEach(AdjustTool.allCases.filter { !$0.photoOnly }) { t in
                 let on = t == tool
                 Button {
                     withAnimation { tool = t }
@@ -400,7 +415,7 @@ struct AdjustPanel<Accessory: View>: View {
     private func photoColorHeader(_ path: WritableKeyPath<Adjustments, Float>, compact: Bool) -> some View {
         HStack(spacing: 8) {
             Text(tool.rawValue).font(.subheadline.weight(.medium)).fixedSize()
-            Text(ValueSlider.label(adjust[keyPath: path]))
+            Text(tool.label(adjust[keyPath: path]))
                 .font(.subheadline.weight(.medium).monospacedDigit())
                 .foregroundStyle(tool.isChanged(adjust) ? Color.accentColor : Color.secondary)
                 .frame(width: 44, height: 32)
@@ -428,15 +443,21 @@ struct AdjustPanel<Accessory: View>: View {
 
     private func photoColorSlider(_ path: WritableKeyPath<Adjustments, Float>) -> some View {
         VStack(spacing: 0) {
-            ValueSlider(value: valueBinding(path), editing: editing, showsValue: false)
+            ValueSlider(value: valueBinding(path), range: tool.range, editing: editing, showsValue: false)
                 .accessibilityLabel(tool.rawValue)
-                .accessibilityValue(ValueSlider.label(adjust[keyPath: path]))
+                .accessibilityValue(tool.label(adjust[keyPath: path]))
             HStack {
-                Text("−100")
-                Spacer()
-                Text("0")
-                Spacer()
-                Text("+100")
+                if tool.range.lowerBound == 0 {
+                    Text("0")
+                    Spacer()
+                    Text("100")
+                } else {
+                    Text("−100")
+                    Spacer()
+                    Text("0")
+                    Spacer()
+                    Text("+100")
+                }
             }
             .font(.caption2.monospacedDigit())
             .foregroundStyle(.secondary)
@@ -449,7 +470,7 @@ struct AdjustPanel<Accessory: View>: View {
     private var photoColorToolRow: some View {
         GeometryReader { geo in
             let geometryWidth = max(44, geo.size.width / 6)
-            let colorWidth = max(52, (geo.size.width - 2 * geometryWidth - 6) / 4)
+            let colorWidth = max(52, (geo.size.width - 2 * geometryWidth - 6) / 5)
             HStack(spacing: 0) {
                 ForEach([AdjustTool.crop, .rotate]) { t in
                     Button {
@@ -496,11 +517,13 @@ struct AdjustPanel<Accessory: View>: View {
         let changed = t.isChanged(adjust)
         return Button {
             withAnimation { tool = t }
+            // One tap on Auto turns it on (one undo step); its slider then sets how much.
+            if t == .auto && !changed { change { $0.auto = Adjustments.autoStart } }
         } label: {
             VStack(spacing: 2) {
                 Group {
                     if changed, let path = t.value {
-                        Text(ValueSlider.label(adjust[keyPath: path]))
+                        Text(t.label(adjust[keyPath: path]))
                             .font(.subheadline.weight(.medium).monospacedDigit())
                             .foregroundStyle(Color.accentColor)
                     } else {
