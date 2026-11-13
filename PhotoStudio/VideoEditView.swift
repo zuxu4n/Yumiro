@@ -104,7 +104,7 @@ struct VideoEditView: View {
             StudioIconButton(icon: "xmark", label: "Close video") { close() }
                 .disabled(saving != nil)
             Spacer()
-            Text("Hold the video to compare").font(.footnote).foregroundStyle(.secondary)
+            Text("Hold the video to compare").font(.footnote).foregroundStyle(Color.textSecondary)
             Spacer()
             Button("Save") { Task { await save() } }
                 .buttonStyle(.borderedProminent)

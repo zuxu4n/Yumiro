@@ -7,6 +7,20 @@ import UIKit
 extension Color {
     /// The face guides and the Position oval: cyan, so they read on any skin tone.
     static let faceGuide = Color(red: 0.2, green: 0.85, blue: 0.95)
+
+    /// Secondary text (helpers, unselected labels, captions). In light mode the system's secondary label renders
+    /// #8A8A8E, 3.4:1 on white, under the 4.5:1 small text needs, so light mode uses the approved mockups' #696971
+    /// (about 4.9:1). Dark mode and Increase Contrast keep the system colour, which passes there.
+    static let textSecondary = Color(UIColor { t in
+        t.userInterfaceStyle == .dark || t.accessibilityContrast == .high
+            ? .secondaryLabel : UIColor(red: 0x69 / 255, green: 0x69 / 255, blue: 0x71 / 255, alpha: 1)
+    })
+
+    /// Accent-coloured text (selected labels, edited values). The system blue is 3.5:1 on white and less on its 12%
+    /// tint, so light mode uses the approved mockups' #0064CC (about 5.9:1); dark mode keeps the system blue.
+    static let accentText = Color(UIColor { t in
+        t.userInterfaceStyle == .dark ? .systemBlue : UIColor(red: 0, green: 0x64 / 255, blue: 0xCC / 255, alpha: 1)
+    })
 }
 
 /// Movement (scrolling a rail to its pick, zooming back to fit, panels sliding) is left out when Reduce Motion is on;
@@ -139,7 +153,7 @@ struct HintText: View {
     var body: some View {
         Text(text)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.textSecondary)
             .fixedSize(horizontal: false, vertical: true)   // wraps as far as it needs; never cut off
             .frame(maxWidth: .infinity, alignment: .leading)
     }

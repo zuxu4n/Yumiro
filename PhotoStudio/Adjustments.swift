@@ -367,7 +367,7 @@ struct AdjustPanel<Accessory: View>: View {
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .font(icon ? .system(size: 20) : .subheadline.weight(primary ? .semibold : .regular))
-                .foregroundStyle(!isEnabled ? Color(.tertiaryLabel) : primary ? Color.white : Color.accentColor)
+                .foregroundStyle(!isEnabled ? Color(.tertiaryLabel) : primary ? Color.white : Color.accentText)
                 .padding(.horizontal, icon ? 0 : 10)
                 .frame(minWidth: icon ? 44 : 60, minHeight: 44)
                 .background {
@@ -407,7 +407,7 @@ struct AdjustPanel<Accessory: View>: View {
                             }
                         Text(t.rawValue).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
                     }
-                    .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(on ? Color.accentText : Color.textSecondary)
                     .frame(maxWidth: .infinity)
                     .contentShape(Rectangle())
                 }
@@ -425,7 +425,7 @@ struct AdjustPanel<Accessory: View>: View {
             Text(tool.rawValue).font(.subheadline.weight(.medium)).fixedSize()
             Text(tool.label(adjust[keyPath: path]))
                 .font(.subheadline.weight(.medium).monospacedDigit())
-                .foregroundStyle(tool.isChanged(adjust) ? Color.accentColor : Color.secondary)
+                .foregroundStyle(tool.isChanged(adjust) ? Color.accentText : Color.textSecondary)
                 .frame(width: 44, height: 32)
                 .background {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -464,7 +464,7 @@ struct AdjustPanel<Accessory: View>: View {
                         } label: {
                             Text(l.rawValue)
                                 .font(.caption2.weight(on ? .semibold : .regular))
-                                .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                                .foregroundStyle(on ? Color.accentText : Color.textSecondary)
                                 .padding(.horizontal, 12)
                                 .frame(minWidth: 58, minHeight: 36)
                                 .background {
@@ -508,7 +508,7 @@ struct AdjustPanel<Accessory: View>: View {
                 }
             }
             .font(.caption2.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.textSecondary)
             .frame(height: 14)
             .accessibilityHidden(true)
         }
@@ -534,7 +534,7 @@ struct AdjustPanel<Accessory: View>: View {
                                 }
                             Text(t.rawValue).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
                         }
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.textSecondary)
                         .frame(width: geometryWidth, height: 46)
                         .contentShape(Rectangle())
                     }
@@ -574,7 +574,7 @@ struct AdjustPanel<Accessory: View>: View {
                     if changed, let path = t.value {
                         Text(t.label(adjust[keyPath: path]))
                             .font(.subheadline.weight(.medium).monospacedDigit())
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(Color.accentText)
                     } else {
                         Image(systemName: t.icon).font(.system(size: 20))
                     }
@@ -584,7 +584,7 @@ struct AdjustPanel<Accessory: View>: View {
                     .font(.caption2.weight(on ? .semibold : .regular))
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(on ? Color.accentColor : Color.secondary)
+            .foregroundStyle(on ? Color.accentText : Color.textSecondary)
             .frame(width: width, height: 46)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -620,7 +620,7 @@ struct AdjustPanel<Accessory: View>: View {
                                 .frame(width: 26, height: 26)
                                 Text(r.rawValue).font(.caption2).lineLimit(1).fixedSize()
                             }
-                            .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                            .foregroundStyle(on ? Color.accentText : Color.textSecondary)
                             .frame(minWidth: 50).padding(.vertical, 4)
                             .contentShape(Rectangle())
                         }
@@ -654,7 +654,7 @@ struct AdjustPanel<Accessory: View>: View {
                                     .font(.caption2.weight(on ? .semibold : .regular))
                                     .lineLimit(1).fixedSize()
                             }
-                            .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                            .foregroundStyle(on ? Color.accentText : Color.textSecondary)
                             .frame(minWidth: 58)
                             .frame(height: 58)
                             .background {
@@ -729,7 +729,7 @@ struct AdjustPanel<Accessory: View>: View {
                             Spacer(minLength: 0)
                             Text(Self.degrees(adjust.straighten))
                                 .font(.footnote.monospacedDigit())
-                                .foregroundStyle(straightenAtZero ? Color.secondary : Color.accentColor)
+                                .foregroundStyle(straightenAtZero ? Color.textSecondary : Color.accentText)
                                 .accessibilityHidden(true)
                         }
                         .frame(minHeight: 18)
@@ -741,7 +741,7 @@ struct AdjustPanel<Accessory: View>: View {
                     photoStraightenSlider
                     Text(Self.degrees(adjust.straighten))
                         .font(.subheadline.weight(.medium).monospacedDigit())
-                        .foregroundStyle(straightenAtZero ? Color.secondary : Color.accentColor)
+                        .foregroundStyle(straightenAtZero ? Color.textSecondary : Color.accentText)
                         .frame(width: 60, height: 32)
                         .background {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -799,7 +799,7 @@ struct AdjustPanel<Accessory: View>: View {
 
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
-                .foregroundStyle(!isEnabled ? Color(.tertiaryLabel) : accent || selected ? Color.accentColor : Color.primary)
+                .foregroundStyle(!isEnabled ? Color(.tertiaryLabel) : accent || selected ? Color.accentText : Color.primary)
                 .background {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(selected ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
@@ -914,7 +914,7 @@ struct ValueSlider: View {
             if showsValue {
                 Text(text(value))
                     .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.textSecondary)
                     .frame(width: 44, alignment: .trailing)
                     .accessibilityHidden(true)
             }

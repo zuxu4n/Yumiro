@@ -449,7 +449,7 @@ struct ContentView: View {
         HStack(alignment: .bottom) {
             Image(systemName: "square.split.2x1")
                 .font(.system(size: 20))
-                .foregroundStyle(comparing ? Color.accentColor : Color.primary)
+                .foregroundStyle(comparing ? Color.accentText : Color.primary)
                 .frame(width: 44, height: 44)
                 .background(canvasControlBackground(active: comparing))
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -642,7 +642,7 @@ struct ContentView: View {
                     .lineLimit(1)
                     .fixedSize()
             }
-            .foregroundStyle(on ? Color.accentColor : Color.secondary)
+            .foregroundStyle(on ? Color.accentText : Color.textSecondary)
             .padding(.horizontal, 6)
             .frame(minWidth: 66)
             .frame(height: 58)
@@ -729,7 +729,7 @@ struct ContentView: View {
                     removeBackgroundChoices
                 }
                 HStack(spacing: Space.s) {
-                    Text("Refine").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Refine").font(.subheadline).foregroundStyle(Color.textSecondary)
                     ModeTabs(items: BlurMode.allCases, selection: $model.blurMode, title: { $0 == .view ? "Auto" : $0.rawValue })
                 }
                 .disabled(model.personMatte == nil)
@@ -912,7 +912,7 @@ struct ContentView: View {
                         .accessibilityHidden(true)
                 }
             }
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .foregroundStyle(selected ? Color.accentText : Color.textSecondary)
             .padding(.horizontal, Space.m)
             .frame(minWidth: category ? 54 : 58)
             .frame(height: 32)
@@ -1054,7 +1054,7 @@ struct ContentView: View {
     private func adjustmentValueBadge(_ label: String, edited: Bool, unavailable: Bool) -> some View {
         Text(label)
             .font(.subheadline.weight(.medium).monospacedDigit())
-            .foregroundStyle(unavailable ? Color(.tertiaryLabel) : edited ? Color.accentColor : Color.secondary)
+            .foregroundStyle(unavailable ? Color(.tertiaryLabel) : edited ? Color.accentText : Color.textSecondary)
             .frame(width: FaceControlLayout.valueWidth, height: FaceControlLayout.valueHeight)
             .background {
                 RoundedRectangle(cornerRadius: FaceControlLayout.valueRadius, style: .continuous)
@@ -1091,14 +1091,14 @@ struct ContentView: View {
                                 Spacer(minLength: Space.xs)
                                 Text(directions.positive).multilineTextAlignment(.trailing)
                             }
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.textSecondary)
                             .accessibilityHidden(true)
                         } else {
                             HintText(feature?.hint ?? faceCaption)
                         }
                         if model.faceCount > 1 {
                             Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
-                                .font(.caption2).foregroundStyle(.secondary)
+                                .font(.caption2).foregroundStyle(Color.textSecondary)
                                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -1126,7 +1126,7 @@ struct ContentView: View {
     /// Stacked brush settings reuse Face's controls without adding image undo steps.
     private var warpPanel: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
-            warpParameter("Brush Size", value: $model.reshapeSize, range: 0.08...0.5, reset: 0.22,
+            warpParameter("Brush size", value: $model.reshapeSize, range: 0.08...0.5, reset: 0.22,
                           hint: "Changes the area pushed by each drag. Smaller affects less of the face; larger affects more.")
             warpParameter("Strength", value: $model.reshapeStrength, range: 0.1...1, reset: 1,
                           hint: "Changes how far the face moves with your drag. Lower is gentler; higher is stronger.")
@@ -1137,18 +1137,18 @@ struct ContentView: View {
                         HintText("Available after processing.\nYour settings are kept.")
                     } else {
                         HintText(model.faceCount == 0
-                                 ? "No face detected.\nPan off-face · Pinch zoom."
+                                 ? "No face found in this photo.\nPan off-face · Pinch zoom."
                                  : "Drag a face to push.\nPan off-face · Pinch zoom.")
                         if model.faceCount > 1 {
                             Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
-                                .font(.caption2).foregroundStyle(.secondary)
+                                .font(.caption2).foregroundStyle(Color.textSecondary)
                                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                PanelTextButton(title: "Reset Face") { model.resetReshape() }
+                PanelTextButton(title: "Reset face") { model.resetReshape() }
                     .disabled(!model.selectedHasPushes || model.busy != nil)
                     .fixedSize()
                     .accessibilityHint("Removes only this face's Warp pushes. Keeps Face adjustments and brush settings.")
@@ -1235,7 +1235,7 @@ struct ContentView: View {
                             Text("Larger")
                         }
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.textSecondary)
                         .frame(minHeight: 18)
                         .opacity(unavailable ? 0 : 1)
                         .accessibilityHidden(true)
@@ -1339,7 +1339,7 @@ struct ContentView: View {
                                 Spacer(minLength: Space.xs)
                                 Text(f.directions.positive).multilineTextAlignment(.trailing)
                             }
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.textSecondary)
                             .accessibilityHidden(true)
                         }
                     }
@@ -1464,11 +1464,11 @@ struct ContentView: View {
                                 Spacer(minLength: Space.xs)
                                 Text(f.directions.positive).multilineTextAlignment(.trailing)
                             }
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.textSecondary)
                             .accessibilityHidden(true)
                             if model.faceCount > 1 && f != .hair {
                                 Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
-                                    .font(.caption2).foregroundStyle(.secondary)
+                                    .font(.caption2).foregroundStyle(Color.textSecondary)
                                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -1523,7 +1523,7 @@ struct ContentView: View {
                     .font(.footnote.weight(selected ? .semibold : .regular))
                     .lineLimit(1)
             }
-            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+            .foregroundStyle(selected ? Color.accentText : Color.textSecondary)
             .frame(maxWidth: .infinity, minHeight: 68)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -1558,7 +1558,7 @@ struct ContentView: View {
                 .overlay {
                     Image(systemName: "nosign")
                         .font(.system(size: 18))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Color.textSecondary)
                 }
         case .clear:
             // The canvas uses these same neutral squares in both appearances; they are not saved into the PNG.
@@ -1606,7 +1606,7 @@ struct ContentView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color.textSecondary)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
     }
 
@@ -1640,11 +1640,11 @@ struct ContentView: View {
             HStack(spacing: Space.s) {
                 Text("Smooth skin")
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(model.busy == nil ? Color.primary : Color.secondary)
+                    .foregroundStyle(model.busy == nil ? Color.primary : Color.textSecondary)
                 Spacer(minLength: Space.s)
                 Text("\(Int((model.smooth * 100).rounded()))")
                     .font(.subheadline.monospacedDigit().weight(.medium))
-                    .foregroundStyle(model.busy == nil && model.smooth >= 0.001 ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(model.busy == nil && model.smooth >= 0.001 ? Color.accentText : Color.textSecondary)
                     .padding(.horizontal, Space.s)
                     .frame(minWidth: 44, minHeight: 32)
                     .background {

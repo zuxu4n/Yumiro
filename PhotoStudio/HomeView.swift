@@ -12,7 +12,7 @@ struct HomeView: View {
     @State private var welcomeAfterAbout = false
 
     private var singleColumn: Bool { dynamicTypeSize >= .xxLarge }
-    private var secondaryForeground: Color { busy == nil ? .secondary : Color(.tertiaryLabel) }
+    private var secondaryForeground: Color { busy == nil ? Color.textSecondary : Color(.tertiaryLabel) }
     private var toolColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: Space.s, alignment: .leading),
               count: singleColumn ? 1 : 2)
@@ -122,7 +122,7 @@ struct HomeView: View {
                     .accessibilityAddTraits(.isHeader)
                 Text("Choose a tool, then a photo.")
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             // Keep the editor's three existing groups and order; each tile opens the same picker route.
@@ -168,7 +168,7 @@ struct HomeView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .font(.footnote)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(Color.textSecondary)
     }
 
     /// Home-only counterpart to the approved editor buttons, with native appearance and disabled colors.

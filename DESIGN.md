@@ -64,19 +64,19 @@ The photo-editor picker, top bar, canvas controls, Smooth, Face, Warp and Spot p
 
 ### Colors and materials
 
-Use SwiftUI semantic colors and system materials in app code. The following hex values are the browser mockups' approximate light/dark palette, not a new hardcoded application theme.
+Use SwiftUI semantic colors and system materials in app code, with two exceptions for text contrast (2026-11-13 interface review, see design/interface-review.md): `Color.textSecondary` and `Color.accentText` in Theme.swift. In light mode the system secondary label (#8A8A8E, 3.4:1 on white) and system blue text (3.5:1) fail the 4.5:1 small text needs, so these two tokens render the mockups' own #696971 and #0064CC in light mode and keep the system colors in dark mode (and secondary text under Increase Contrast). Every secondary or accent-colored *text* uses them; fills, tints, underlines, dots and icons keep `Color.accentColor` and `Color.secondary`. The other hex values below remain the mockups' approximate palette, not a hardcoded theme.
 
 | Role | Light mockup | Dark mockup | Application source of truth |
 |---|---|---|---|
 | Editor surface | `#FFFFFF` | `#000000` | System background |
 | Secondary controls/canvas backing | `#F2F2F7` | `#1C1C1E` | `Color(.secondarySystemBackground)` |
 | Primary text | `#171719` | `#F5F5F7` | `Color.primary` |
-| Secondary text/helper copy | `#696971` | `#A1A1AA` | `Color.secondary` |
+| Secondary text/helper copy | `#696971` | `#A1A1AA` | `Color.textSecondary` (#696971 in light; system secondary label in dark and with Increase Contrast) |
 | Disabled foreground | `#B6B6BE` | `#55555D` | `Color(.tertiaryLabel)` / native disabled state |
 | Separator | `#D9D9DE` | `#38383A` | `Divider` / system separator |
 | Accent | `#007AFF` | `#0A84FF` | `Color.accentColor` |
 | Soft selected backing | `#E9F3FF` | `#092B4C` | Accent at 12% opacity |
-| Stronger blue text in previews | `#0064CC` | `#6BB5FF` | Mockup approximation; existing app uses accent color |
+| Accent-colored text | `#0064CC` | `#6BB5FF` | `Color.accentText` (#0064CC in light; system blue in dark) |
 | Canvas overlay backing | `#F8F8FA` | `#242426` | `.regularMaterial` |
 
 Save has a solid accent background and white text. Secondary controls use neutral surfaces. Selection combines blue with shape/underline; it should not depend on hue alone. Preview material fills are approximately 94% opaque with blur, but native material rendering is system-managed. No native color-contrast audit has been completed.
@@ -347,12 +347,12 @@ Private verification preview: `design/mockups/yumiro-face-controls-local.html`, 
 
 After reviewing two editor-context proposals researched with Mobbin, the user explicitly selected **stacked** in writing. Only that layout is implemented. Focused slider remains an unselected alternative.
 
-- Brush Size and Strength are visible together. Each has a medium subheadline label in a minimum 20 pt area above a 44 pt slider/value/reset row. Groups and the guidance footer have 4 pt gaps. Insets are 8 pt top, 12 pt bottom and 16 pt horizontal, preserving the editor's 184 pt minimum panel. Native text and multi-face context may increase the height; the browser budget is not a native measurement.
+- Brush size and Strength are visible together ("Brush size", sentence case, since the 2026-11-13 review). Each has a medium subheadline label in a minimum 20 pt area above a 44 pt slider/value/reset row. Groups and the guidance footer have 4 pt gaps. Insets are 8 pt top, 12 pt bottom and 16 pt horizontal, preserving the editor's 184 pt minimum panel. Native text and multi-face context may increase the height; the browser budget is not a native measurement.
 - Face and Warp share `adjustmentValueBadge`, `adjustmentResetControl`, `FaceControlLayout`, the existing top-bar reset button style and ValueSlider. Badges remain 44 × 32 pt with 10 pt corners; reset targets remain 44 × 44 pt with 14 pt corners. Defaults are neutral, edited parameters accented, and processing values retained in tertiary styling. Semantic colors support both appearances.
 - Brush Size retains `reshapeSize`, continuous 0.08...0.5 and default/reset 0.22, shown as **33**. Strength retains `reshapeStrength`, continuous 0.1...1 and default/reset 1, shown as **100**. The existing normalized unitless 0...100 display is preserved; Strength's displayed 0 still means internal 0.1. No new snapping, midpoint, units or step size was added.
 - Parameter drags retain `sliding` and `brushRing`; parameter resets assign only their original default. Neither creates an image undo step. Busy is the only new helper's unavailability check; no-face brush settings remain usable as before. Reset thresholds remain `abs(value - reset) < 0.001`.
-- The footer says “Drag a face to push.” / “Pan off-face · Pinch zoom.” No-face says “No face detected.” with the same navigation guidance. Processing says “Available after processing.” / “Your settings are kept.” Multi-face context and tap-to-select remain. Concise accessibility hints explain each parameter and its default.
-- Reset Face still calls `resetReshape()` with availability `selectedHasPushes && busy == nil`. It clears only the selected face's Warp pushes in one undo step, preserving Face adjustments, other faces and brush settings. The model, rendering, canvas gestures, face selection, push grouping, second-finger cancellation, zoom/pan and Compare are unchanged.
+- The footer says “Drag a face to push.” / “Pan off-face · Pinch zoom.” No-face says “No face found in this photo.” (was “No face detected.” before the 2026-11-13 review, now worded like every other panel) with the same navigation guidance. Processing says “Available after processing.” / “Your settings are kept.” Multi-face context and tap-to-select remain. Concise accessibility hints explain each parameter and its default.
+- Reset face (sentence case since the 2026-11-13 review) still calls `resetReshape()` with availability `selectedHasPushes && busy == nil`. It clears only the selected face's Warp pushes in one undo step, preserving Face adjustments, other faces and brush settings. The model, rendering, canvas gestures, face selection, push grouping, second-finger cancellation, zoom/pan and Compare are unchanged.
 
 The private editor-context reference covers default, adjusted, processing and no-face states in light/dark. Prior browser checks passed for all 24 layout/choice/state/appearance combinations and 16 narrow-width combinations; these review the reference, not native output. Source checks preserve the original canvas, model, shared slider and all other tool behavior; Face's extracted badge/reset helpers are equivalent to their original presentation. Native build, light/dark layout, Dynamic Type, VoiceOver and device behavior remain pending on the Mac.
 
