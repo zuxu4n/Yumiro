@@ -21,7 +21,7 @@ struct CameraView: View {
                         .onChanged { _ in if !camera.comparing { camera.comparing = true } }
                         .onEnded { _ in camera.comparing = false })
                 VStack(spacing: 0) {
-                    topBar
+                    topBar.dynamicTypeSize(.large)   // a bar over the picture, one size like the system's
                     Spacer()
                     controls
                 }
@@ -37,7 +37,6 @@ struct CameraView: View {
             }
         }
         .animation(.default, value: camera.message)
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .statusBarHidden()
         .sensoryFeedback(.impact(weight: .medium), trigger: camera.recording)
         .onAppear { camera.look = look; camera.start() }

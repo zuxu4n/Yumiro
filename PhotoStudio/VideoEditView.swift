@@ -38,17 +38,26 @@ struct VideoEditView: View {
     @State private var message: String?
     @State private var loop: Any?
     @State private var box = LookBox()
+    @State private var controlsHeight: CGFloat = 236
+    @State private var screenHeight: CGFloat = 800
+    private var maxControlsHeight: CGFloat { max(236, screenHeight * 0.45) }
 
     var body: some View {
         VStack(spacing: 0) {
-            topBar
+            topBar.dynamicTypeSize(.large)
             PlayerLayerView(player: player)
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { _ in if !box.comparing { box.comparing = true; refresh() } }
                     .onEnded { _ in box.comparing = false; refresh() })
                 .overlay(alignment: .bottomLeading) { playButton.padding(Space.m) }
-            controls
+            // The controls grow with the text size and scroll past about half the screen, so the video stays in view.
+            ScrollView(.vertical) { controls }
+                .scrollDisabled(controlsHeight <= maxControlsHeight)
+                .scrollIndicatorsFlash(onAppear: true)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: min(max(controlsHeight, 236), maxControlsHeight))
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { screenHeight = $0 }
         .disabled(saving != nil)
         .overlay {
             if let saving {
@@ -78,7 +87,6 @@ struct VideoEditView: View {
         }
         .animation(.default, value: message)
         .animation(.default, value: saving != nil)
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)
         .sensoryFeedback(.success, trigger: message) { _, new in new == "Saved to Photos" }
         .task { await load() }
         .onDisappear {
@@ -133,8 +141,9 @@ struct VideoEditView: View {
         }
         .padding(.top, Space.m)
         .padding(.bottom, Space.s)
-        .frame(height: 236, alignment: .top)
-        
+        .frame(minHeight: 236, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
+
     }
 
     private func load() async {

@@ -33,6 +33,8 @@ struct ContentView: View {
     @State private var positionDrag: Bool?     // Position shown: nil until the finger moves, then true (moving the oval) or false (panning)
     @State private var paintDrag: Bool?        // Heal › Brush or Erase: nil until the finger moves, then true (painting) or false (panning)
     @State private var cropDrag: (frame: CGRect, handle: CropHandle)?   // Adjust › Crop: the frame when a finger took hold of it, and where
+    @State private var panelHeight: CGFloat = 184   // the tool panel's own height, measured
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var cropPan = false         // Adjust › Crop: this drag started off the frame, so it pans
     private let maxZoom: CGFloat = 8
 
@@ -129,21 +131,45 @@ struct ContentView: View {
 
     // MARK: Editor
 
-    private var editor: some View {
-        VStack(spacing: 0) {
-            topBar
-            canvas
+    /// Footers (guidance beside Reset all) stack at the accessibility text sizes, where they can't share a row.
+    private var footerLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
+    }
+
+    /// The tool panel at its own height, and scrolling once it would take more than `maxHeight` (large text sizes),
+    /// so the photo always keeps most of the screen.
+    private func toolPanelArea(maxHeight: CGFloat) -> some View {
+        let fits = panelHeight <= maxHeight + 0.5
+        return ScrollView(.vertical) {
             toolPanel
                 .padding(.horizontal, Space.l)
                 .padding(.top, [.face, .reshape, .retouch, .body].contains(model.tool) ? Space.s : Space.m)
                 .padding(.bottom, Space.m)
                 .frame(maxWidth: .infinity, minHeight: 184, alignment: .center)
-            Divider()
-            toolBar
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
+        }
+        .scrollDisabled(fits)
+        .scrollIndicatorsFlash(trigger: fits ? 0 : model.tool.hashValue)   // shows there's more below when it scrolls
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(fits ? .hidden : .visible)
+        .frame(height: min(max(panelHeight, 184), maxHeight))
+    }
+
+    private var editor: some View {
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                // The bars stay one size, like the system's own bars (a long press shows an item large);
+                // the tool panel's text follows the reader's text size.
+                topBar.dynamicTypeSize(.large)
+                canvas
+                toolPanelArea(maxHeight: geo.size.height * 0.45)
+                Divider()
+                toolBar.dynamicTypeSize(.large)
+            }
         }
         .disabled(model.busy != nil)
         .allowsHitTesting(model.busy == nil)
-        .dynamicTypeSize(...DynamicTypeSize.xLarge)   // the tool panel is dense; past this it would push the photo away
         .sensoryFeedback(.success, trigger: model.info) { _, new in new == "Saved to Photos" }
         .confirmationDialog("Close this photo?", isPresented: $confirmClose, titleVisibility: .visible) {
             Button("Discard edits", role: .destructive) { closePhoto() }
@@ -694,7 +720,7 @@ struct ContentView: View {
                         PanelTextButton(title: "Turn off") { Task { await model.runEnhance() } }
                             .disabled(model.busy != nil)
                     }
-                    .frame(height: 36)
+                    .frame(minHeight: 36)
                     sliderRow("Strength", value: $model.enhanceStrength, reset: model.enhanceStrengthDefault, undoable: false) { editing in
                         if editing { model.beginEnhanceStrength() } else { Task { await model.applyEnhanceStrength() } }
                     } onReset: {
@@ -774,7 +800,7 @@ struct ContentView: View {
                         focusedFaceControls(f, category: area)
                     } else {
                         VStack(alignment: .leading, spacing: Space.xs) {
-                            Color.clear.frame(height: FaceControlLayout.rowHeight)
+                            Color.clear.frame(minHeight: FaceControlLayout.rowHeight)
                             faceControlFooter(unavailable: true)
                         }
                     }
@@ -915,7 +941,8 @@ struct ContentView: View {
             .foregroundStyle(selected ? Color.accentText : Color.textSecondary)
             .padding(.horizontal, Space.m)
             .frame(minWidth: category ? 54 : 58)
-            .frame(height: 32)
+            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
+            .frame(minHeight: 32)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(Color.accentColor.opacity(selected ? 0.12 : 0))
@@ -926,7 +953,7 @@ struct ContentView: View {
                         .padding(.bottom, 3)
                 }
             }
-            .frame(height: 44)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(FaceNavigationButtonStyle())
@@ -967,7 +994,7 @@ struct ContentView: View {
                 .overlay(alignment: .trailing) {
                     if edges.trailing { fade(from: .trailing, to: .leading) }
                 }
-                .frame(height: 44)
+                .fixedSize(horizontal: false, vertical: true)   // as tall as its buttons, which grow with the text
         }
 
         private func fade(from start: UnitPoint, to end: UnitPoint) -> some View {
@@ -1017,7 +1044,7 @@ struct ContentView: View {
                     model.sliderEditing(false)
                 }
             }
-            .frame(height: FaceControlLayout.rowHeight)
+            .frame(minHeight: FaceControlLayout.rowHeight)
 
             faceControlFooter(directions: directions, unavailable: unavailable)
         }
@@ -1038,7 +1065,7 @@ struct ContentView: View {
                     model.resetPosition()
                 }
             }
-            .frame(height: FaceControlLayout.rowHeight)
+            .frame(minHeight: FaceControlLayout.rowHeight)
             // The oval is dragged on the photo; VoiceOver and keyboard users move it in steps instead.
             .accessibilityElement(children: .contain)
             .accessibilityAction(named: "Move oval left") { model.nudgePosition(dx: -1, dy: 0) }
@@ -1055,7 +1082,9 @@ struct ContentView: View {
         Text(label)
             .font(.subheadline.weight(.medium).monospacedDigit())
             .foregroundStyle(unavailable ? Color(.tertiaryLabel) : edited ? Color.accentText : Color.textSecondary)
-            .frame(width: FaceControlLayout.valueWidth, height: FaceControlLayout.valueHeight)
+            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
+            .frame(minWidth: FaceControlLayout.valueWidth, minHeight: FaceControlLayout.valueHeight)
+            .fixedSize()
             .background {
                 RoundedRectangle(cornerRadius: FaceControlLayout.valueRadius, style: .continuous)
                     .fill(edited && !unavailable ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
@@ -1077,7 +1106,7 @@ struct ContentView: View {
 
     private func faceControlFooter(directions: (negative: String, positive: String)? = nil,
                                    unavailable: Bool) -> some View {
-        HStack(alignment: .top, spacing: 0) {
+        footerLayout {
             Group {
                 if model.busy != nil {
                     HintText("Available when processing finishes")
@@ -1099,7 +1128,7 @@ struct ContentView: View {
                         if model.faceCount > 1 {
                             Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
                                 .font(.caption2).foregroundStyle(Color.textSecondary)
-                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -1108,7 +1137,7 @@ struct ContentView: View {
 
             PanelTextButton(title: "Reset all") { model.resetFaceSliders() }
                 .disabled(!model.faceSlidersMoved || model.busy != nil)
-                .frame(width: FaceControlLayout.accessoryWidth, alignment: .trailing)
+                .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : FaceControlLayout.accessoryWidth, alignment: .trailing)
         }
         .frame(minHeight: FaceControlLayout.footerHeight)
     }
@@ -1131,7 +1160,7 @@ struct ContentView: View {
             warpParameter("Strength", value: $model.reshapeStrength, range: 0.1...1, reset: 1,
                           hint: "Changes how far the face moves with your drag. Lower is gentler; higher is stronger.")
 
-            HStack(alignment: .top, spacing: Space.s) {
+            footerLayout {
                 VStack(alignment: .leading, spacing: 0) {
                     if model.busy != nil {
                         HintText("Available after processing.\nYour settings are kept.")
@@ -1142,7 +1171,7 @@ struct ContentView: View {
                         if model.faceCount > 1 {
                             Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
                                 .font(.caption2).foregroundStyle(Color.textSecondary)
-                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -1190,7 +1219,7 @@ struct ContentView: View {
                     value.wrappedValue = reset
                 }
             }
-            .frame(height: FaceControlLayout.rowHeight)
+            .frame(minHeight: FaceControlLayout.rowHeight)
         }
     }
 
@@ -1204,7 +1233,7 @@ struct ContentView: View {
 
         return VStack(alignment: .leading, spacing: 0) {
             ModeTabs(items: HealMode.allCases, selection: $model.healMode)
-                .frame(height: FaceControlLayout.rowHeight)
+                .frame(minHeight: FaceControlLayout.rowHeight)
 
             VStack(alignment: .leading, spacing: 0) {
                 Text("Brush size")
@@ -1225,7 +1254,7 @@ struct ContentView: View {
 
                     adjustmentValueBadge(valueLabel, edited: edited, unavailable: unavailable)
                 }
-                .frame(height: FaceControlLayout.rowHeight)
+                .frame(minHeight: FaceControlLayout.rowHeight)
 
                 HStack(alignment: .top, spacing: Space.s) {
                     VStack(alignment: .leading, spacing: Space.xs) {
@@ -1250,7 +1279,7 @@ struct ContentView: View {
                                            hint: "Returns brush size to 28. Keeps healed spots.") {
                         model.brush = reset
                     }
-                    .frame(width: FaceControlLayout.valueWidth)
+                    .frame(minWidth: FaceControlLayout.valueWidth)
                 }
                 .frame(minHeight: FaceControlLayout.rowHeight, alignment: .top)
                 .padding(.top, Space.xs)
@@ -1321,9 +1350,9 @@ struct ContentView: View {
                         model.sliderEditing(false)
                     }
                 }
-                .frame(height: FaceControlLayout.rowHeight)
+                .frame(minHeight: FaceControlLayout.rowHeight)
 
-                HStack(alignment: .top, spacing: 0) {
+                footerLayout {
                     Group {
                         if model.busy != nil {
                             HintText("Available when processing finishes")
@@ -1351,7 +1380,7 @@ struct ContentView: View {
                         model.sliderEditing(false)
                     }
                     .disabled(model.bodyShape.isOff || model.busy != nil)
-                    .frame(width: FaceControlLayout.accessoryWidth, alignment: .trailing)
+                    .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : FaceControlLayout.accessoryWidth, alignment: .trailing)
                     .accessibilityHint("Returns waist, legs and height to the original")
                 }
                 .frame(minHeight: FaceControlLayout.footerHeight)
@@ -1445,9 +1474,9 @@ struct ContentView: View {
                     model.sliderEditing(false)
                 }
             }
-            .frame(height: FaceControlLayout.rowHeight)
+            .frame(minHeight: FaceControlLayout.rowHeight)
 
-            HStack(alignment: .top, spacing: 0) {
+            footerLayout {
                 Group {
                     if model.busy != nil {
                         HintText("Available when processing finishes")
@@ -1469,7 +1498,7 @@ struct ContentView: View {
                             if model.faceCount > 1 && f != .hair {
                                 Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
                                     .font(.caption2).foregroundStyle(Color.textSecondary)
-                                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
@@ -1478,7 +1507,7 @@ struct ContentView: View {
 
                 PanelTextButton(title: "Reset all") { model.resetRetouch() }
                     .disabled(!model.retouchMoved || model.busy != nil)
-                    .frame(width: FaceControlLayout.accessoryWidth, alignment: .trailing)
+                    .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : FaceControlLayout.accessoryWidth, alignment: .trailing)
                     .accessibilityHint("Returns every Retouch adjustment on this face, and the hair colour, to zero")
             }
             .frame(minHeight: FaceControlLayout.footerHeight)
@@ -1683,11 +1712,13 @@ struct ContentView: View {
     /// they move. `onEditing` and `onReset` replace that for sliders with their own steps (Enhance's Strength).
     private func sliderRow(_ title: String, value: Binding<Float>, range: ClosedRange<Float> = 0...1, reset: Float = 0, undoable: Bool = true,
                            onEditing: ((Bool) -> Void)? = nil, onReset: (() -> Void)? = nil) -> some View {
-        HStack(spacing: Space.s) {
+        // At the accessibility text sizes the title goes above the slider, so neither is cut short.
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        return (stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs)) : AnyLayout(HStackLayout(spacing: Space.s))) {
             Text(title)
                 .font(.subheadline)
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .frame(width: 92, alignment: .leading)
+                .lineLimit(stacked ? nil : 1).minimumScaleFactor(stacked ? 1 : 0.8)
+                .frame(width: stacked ? nil : 92, alignment: .leading)
             ValueSlider(value: value, range: range, reset: reset, editing: { editing in
                 sliding = editing
                 if let onEditing { onEditing(editing) } else if undoable { model.sliderEditing(editing) } else { brushRing = editing }
@@ -1701,7 +1732,7 @@ struct ContentView: View {
             }
             .disabled(abs(value.wrappedValue - reset) < 0.001 || model.busy != nil)
         }
-        .frame(height: 42)
+        .frame(minHeight: 42)
     }
 }
 

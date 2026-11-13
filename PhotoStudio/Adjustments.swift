@@ -265,39 +265,49 @@ struct AdjustPanel<Accessory: View>: View {
     @State private var cropEntry: (crop: CropRatio, rect: CGRect?)?   // the crop when Crop was opened, for Cancel
     @State private var lastTool: AdjustTool = .brightness              // where Done and Cancel go back to
     @State private var confirmed = 0                                    // bumps on Done, for its tap you can feel
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(spacing: 6) {
             if photoRotateStyle && tool == .rotate {
-                ViewThatFits(in: .horizontal) {
-                    photoRotateRows(compact: false)
-                    photoRotateRows(compact: true)
+                if dynamicTypeSize.isAccessibilitySize {
+                    photoRotateStacked
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        photoRotateRows(compact: false)
+                        photoRotateRows(compact: true)
+                    }
                 }
             } else if photoColorStyle, let path = tool.value {
-                ViewThatFits(in: .horizontal) {
-                    photoColorHeader(path, compact: false)
-                    photoColorHeader(path, compact: true)
+                if dynamicTypeSize.isAccessibilitySize {
+                    photoColorHeaderStacked(path)
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        photoColorHeader(path, compact: false)
+                        photoColorHeader(path, compact: true)
+                    }
                 }
-                if tool == .looks { lookPicker }
+                if tool == .looks { lookPicker.dynamicTypeSize(.large) }   // a strip of looks, sized like a toolbar
                 photoColorSlider(path)
             } else {
-                if photoCropStyle && tool == .crop { photoCropHeader } else { header }
+                // Crop's header (title, Reset, Cancel, Done) works like a navigation bar: one size, items shown large on a long press.
+                if photoCropStyle && tool == .crop { photoCropHeader.dynamicTypeSize(.large) } else { header }
                 Group {
                     switch tool {
                     case .crop:
-                        if photoCropStyle { photoCropControls } else { cropControls }
+                        if photoCropStyle { photoCropControls.dynamicTypeSize(.large) } else { cropControls }
                     case .rotate: rotateControls
                     default:
                         ValueSlider(value: valueBinding(tool.value!), editing: editing)
                             .accessibilityLabel(tool.rawValue)
                     }
                 }
-                .frame(height: 58)
+                .frame(minHeight: 58)
             }
             if photoColorStyle && tool.value != nil {
-                photoColorToolRow
+                photoColorToolRow.dynamicTypeSize(.large)   // a strip of tools, sized like a toolbar
             } else {
-                toolRow
+                toolRow.dynamicTypeSize(.large)
             }
         }
         .onAppear { if tool == .crop { cropEntry = (adjust.crop, adjust.cropRect) } }
@@ -352,11 +362,13 @@ struct AdjustPanel<Accessory: View>: View {
             Button("Cancel") { cancelCrop() }
                 .buttonStyle(PhotoCropActionStyle())
                 .accessibilityLabel("Cancel crop")
+                .accessibilityShowsLargeContentViewer { Text("Cancel") }
             Button("Done") { confirmCrop() }
                 .buttonStyle(PhotoCropActionStyle(primary: true))
                 .accessibilityLabel("Done cropping")
+                .accessibilityShowsLargeContentViewer { Text("Done") }
         }
-        .frame(height: 44)
+        .frame(minHeight: 44)
     }
 
     private struct PhotoCropActionStyle: ButtonStyle {
@@ -413,6 +425,7 @@ struct AdjustPanel<Accessory: View>: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(t.rawValue + (t.isChanged(adjust) ? ", changed" : ""))
+                .accessibilityShowsLargeContentViewer { Label(t.rawValue, systemImage: t.icon) }
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
@@ -426,7 +439,8 @@ struct AdjustPanel<Accessory: View>: View {
             Text(tool.label(adjust[keyPath: path]))
                 .font(.subheadline.weight(.medium).monospacedDigit())
                 .foregroundStyle(tool.isChanged(adjust) ? Color.accentText : Color.textSecondary)
-                .frame(width: 44, height: 32)
+                .frame(minWidth: 44, minHeight: 32)
+                .fixedSize()
                 .background {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(tool.isChanged(adjust) ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
@@ -446,7 +460,68 @@ struct AdjustPanel<Accessory: View>: View {
             photoResetAll(compact: compact)
             accessory()
         }
-        .frame(height: 44)
+        .frame(minHeight: 44)
+    }
+
+    /// The light and colour header at the accessibility text sizes: the name on its own line, then the value and its
+    /// Reset, then Reset all, so nothing is cut short.
+    private func photoColorHeaderStacked(_ path: WritableKeyPath<Adjustments, Float>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(tool.rawValue).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Text(tool.label(adjust[keyPath: path]))
+                    .font(.subheadline.weight(.medium).monospacedDigit())
+                    .foregroundStyle(tool.isChanged(adjust) ? Color.accentText : Color.textSecondary)
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 44, minHeight: 32)
+                    .fixedSize()
+                    .background {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(tool.isChanged(adjust) ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
+                    }
+                    .accessibilityHidden(true)
+                Button {
+                    change { $0 = tool.reset($0) }
+                } label: {
+                    Image(systemName: "arrow.counterclockwise").font(.system(size: 20)).frame(width: 44, height: 44)
+                }
+                .buttonStyle(PhotoRotateButtonStyle(accent: true))
+                .disabled(!tool.isChanged(adjust))
+                .accessibilityLabel("Reset \(tool.rawValue)")
+                .accessibilityHint("Returns this adjustment to zero")
+                accessory()
+            }
+            photoResetAllWide
+        }
+    }
+
+    /// Rotate at the accessibility text sizes: the actions, then Straighten with its angle, its slider, and Reset all.
+    private var photoRotateStacked: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            photoRotateActions
+            HStack(spacing: 8) {
+                Text("Straighten").font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+                Text(Self.degrees(adjust.straighten))
+                    .font(.subheadline.weight(.medium).monospacedDigit())
+                    .foregroundStyle(straightenAtZero ? Color.textSecondary : Color.accentText)
+                    .fixedSize()
+                    .accessibilityHidden(true)
+            }
+            photoStraightenSlider
+            photoResetAllWide
+        }
+    }
+
+    /// Reset all as a full-width text button, for the stacked layouts.
+    private var photoResetAllWide: some View {
+        Button {
+            change { $0 = Adjustments() }
+        } label: {
+            Text("Reset all").font(.footnote).frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(PhotoRotateButtonStyle(accent: true))
+        .disabled(adjust.isOff)
+        .accessibilityLabel("Reset all Adjust settings")
     }
 
     /// Looks: one tile per look, styled like the crop shapes. Picking one turns it on if it was off.
@@ -509,10 +584,10 @@ struct AdjustPanel<Accessory: View>: View {
             }
             .font(.caption2.monospacedDigit())
             .foregroundStyle(Color.textSecondary)
-            .frame(height: 14)
+            .frame(minHeight: 14)
             .accessibilityHidden(true)
         }
-        .frame(height: 58)
+        .frame(minHeight: 58)
     }
 
     private var photoColorToolRow: some View {
@@ -540,6 +615,7 @@ struct AdjustPanel<Accessory: View>: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(t.rawValue + (t.isChanged(adjust) ? ", changed" : ""))
+                .accessibilityShowsLargeContentViewer { Label(t.rawValue, systemImage: t.icon) }
                 }
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -689,10 +765,8 @@ struct AdjustPanel<Accessory: View>: View {
         }
     }
 
-    /// Photo-editor-only Action row. The compact layout keeps every target at least 44 points.
-    private func photoRotateRows(compact: Bool) -> some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 4) {
+    /// Left, Right, Across, Up/down and Reset Rotate.
+    @ViewBuilder private var photoRotateActionButtons: some View {
                 photoTransformButton("rotate.left", "Left", "Turn left 90 degrees") {
                     change { $0.turns = ($0.turns + 3) % 4; $0.cropRect = nil }
                 }
@@ -718,9 +792,20 @@ struct AdjustPanel<Accessory: View>: View {
                 .disabled(!AdjustTool.rotate.isChanged(adjust))
                 .accessibilityLabel("Reset Rotate and Straighten")
                 .accessibilityHint("Clears turns, flips and the straighten angle")
+    }
+
+    private var photoRotateActions: some View {
+        HStack(spacing: 4) { photoRotateActionButtons }.frame(minHeight: 44)
+    }
+
+    /// Photo-editor-only Action row. The compact layout keeps every target at least 44 points.
+    private func photoRotateRows(compact: Bool) -> some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 4) {
+                photoRotateActionButtons
                 if !compact { photoResetAll(compact: false) }
             }
-            .frame(height: 44)
+            .frame(minHeight: 44)
             HStack(spacing: 8) {
                 if compact {
                     VStack(spacing: -4) {
@@ -750,7 +835,7 @@ struct AdjustPanel<Accessory: View>: View {
                         .accessibilityHidden(true)
                 }
             }
-            .frame(height: 58)
+            .frame(minHeight: 58)
         }
     }
 
@@ -788,8 +873,10 @@ struct AdjustPanel<Accessory: View>: View {
             }
         }
         .buttonStyle(PhotoRotateButtonStyle(selected: selected == true))
+        .dynamicTypeSize(.large)   // an icon button with a short caption, sized like a toolbar item
         .accessibilityLabel(label)
         .accessibilityValue(selected.map { $0 ? "On" : "Off" } ?? "")
+        .accessibilityShowsLargeContentViewer { Label(title, systemImage: icon) }
     }
 
     private struct PhotoRotateButtonStyle: ButtonStyle {
@@ -915,11 +1002,12 @@ struct ValueSlider: View {
                 Text(text(value))
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(Color.textSecondary)
-                    .frame(width: 44, alignment: .trailing)
+                    .frame(minWidth: 44, alignment: .trailing)
+                    .fixedSize()
                     .accessibilityHidden(true)
             }
         }
-        .frame(height: 44)
+        .frame(minHeight: 44)
         .sensoryFeedback(trigger: twoWay && value == 0) { _, atZero in atZero ? .impact(weight: .light) : nil }
     }
 }
