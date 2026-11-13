@@ -437,6 +437,19 @@ final class EditorModel: ObservableObject {
 
     var positionMoved: Bool { hypot(positionX, positionY) > 0.001 }
 
+    /// Moves the selected face's oval one step (a tenth of its reach) without a drag, for VoiceOver and keyboards.
+    /// One undo step each.
+    func nudgePosition(dx: Float, dy: Float) {
+        guard busy == nil, let i = selectedFace, i < faces.count, !faces[i].mesh.isEmpty else { return }
+        sliderEditing(true)
+        var p = SIMD2(positionX + dx * positionReach / 10, positionY + dy * positionReach / 10)
+        if simd_length(p) > positionReach { p *= positionReach / simd_length(p) }
+        positionX = p.x
+        positionY = p.y
+        sliderEditing(false)
+        renderPreview()
+    }
+
     // MARK: Warm-up at launch, so the first tap on each tool isn't slow
 
     /// Compiles the slider GPU code, then loads the Heal and Enhance models in the background, one at a time.
@@ -502,7 +515,7 @@ final class EditorModel: ObservableObject {
         let meter = MemoryMeter()
         let td = CFAbsoluteTimeGetCurrent()
         guard let ui = UIImage(data: data), let cg = ui.normalizedCGImage(maxSide: maxWorkingSide) else {
-            error = "Couldn't read that photo."
+            error = "Couldn't read that photo. Try another photo, or open it in Photos first so it downloads."
             return
         }
         let decodeMs = (CFAbsoluteTimeGetCurrent() - td) * 1000
@@ -636,7 +649,7 @@ final class EditorModel: ObservableObject {
             enhanceOn = true
             await setWorking(shown)
         } catch {
-            self.error = error.localizedDescription
+            self.error = "Couldn't save to Photos. Tap Save to try again. (\(error.localizedDescription))"
         }
     }
 
@@ -1046,7 +1059,7 @@ final class EditorModel: ObservableObject {
             }.value
             findingPeople = false
             guard version == workingVersion else { findPeopleIfNeeded(); return }   // the photo changed meanwhile
-            guard let matte else { error = "Couldn't find the people in this photo."; return }
+            guard let matte else { error = "Couldn't find the people in this photo. Use Brush to paint who to keep."; return }
             record("Person cutout (\(matte.hasPerson ? "found" : "none"))", ms, peakMB: peak)
             personMatte = matte
             if matte.edits != blurEdits { rebuildEditedMatte() }   // painted while it was found
@@ -1067,7 +1080,7 @@ final class EditorModel: ObservableObject {
         defer { busy = nil }
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
-            error = "Allow Yumiro to add photos in Settings to save."
+            error = "Yumiro can't add to Photos yet. Allow it in Settings › Yumiro › Photos, then tap Save again."
             return
         }
         storeShape()
@@ -1100,7 +1113,7 @@ final class EditorModel: ObservableObject {
             return (data, (CFAbsoluteTimeGetCurrent() - t0) * 1000, meter.stop())
         }.value
         record("Full-size render + \(background == .clear ? "PNG" : "JPEG") (\(img.width)×\(img.height))", ms, peakMB: peak)
-        guard let data else { error = "Couldn't encode the photo."; return }
+        guard let data else { error = "Couldn't prepare the photo for saving. Tap Save to try again."; return }
         do {
             try await PHPhotoLibrary.shared().performChanges {
                 PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)

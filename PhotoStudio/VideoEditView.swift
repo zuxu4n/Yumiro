@@ -142,7 +142,7 @@ struct VideoEditView: View {
         let asset = AVURLAsset(url: movie.url)
         self.asset = asset
         guard let c = try? await VideoLook.composition(for: asset, box: box) else {
-            if !Task.isCancelled { message = "This video can't be opened." }
+            if !Task.isCancelled { message = "This video can't be opened. Try another video." }
             return
         }
         guard !Task.isCancelled else { return }
@@ -191,10 +191,10 @@ struct VideoEditView: View {
         }
         let asset = AVURLAsset(url: movie.url)
         guard let composition = try? await VideoLook.composition(for: asset, box: exportBox) else {
-            message = "This video can't be saved."; return
+            message = "This video can't be saved. Tap Save to try again."; return
         }
         guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHEVCHighestQuality) else {
-            message = "This video can't be saved."; return
+            message = "This video can't be saved. Tap Save to try again."; return
         }
         export.videoComposition = composition
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("Yumiro-\(UUID().uuidString).mov")
@@ -210,7 +210,7 @@ struct VideoEditView: View {
             try await export.export(to: out, as: .mov)
         } catch {
             progress.cancel()
-            message = "The video couldn't be saved (\(error.localizedDescription))."
+            message = "The video couldn't be saved. Tap Save to try again. (\(error.localizedDescription))"
             return
         }
         progress.cancel()
@@ -222,7 +222,7 @@ struct VideoEditView: View {
             }
             message = "Saved to Photos"
         } catch {
-            message = "The video couldn't be saved (\(error.localizedDescription))."
+            message = "The video couldn't be saved. Tap Save to try again. (\(error.localizedDescription))"
         }
     }
 }

@@ -238,7 +238,7 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
             wr.finishWriting {
                 guard wr.status == .completed else {
                     try? FileManager.default.removeItem(at: wr.outputURL)
-                    DispatchQueue.main.async { self.message = "The video couldn't be saved (\(wr.error?.localizedDescription ?? "unknown error"))." }
+                    DispatchQueue.main.async { self.message = "The video couldn't be saved. Check there's space on your iPhone and record again. (\(wr.error?.localizedDescription ?? "unknown error"))." }
                     return
                 }
                 CameraController.saveToPhotos(wr.outputURL) { error in
@@ -278,7 +278,7 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
                 let options = PHAssetResourceCreationOptions()
                 options.shouldMoveFile = true
                 PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: url, options: options)
-            }) { ok, error in done(ok ? nil : "The video couldn't be saved (\(error?.localizedDescription ?? "unknown error")).") }
+            }) { ok, error in done(ok ? nil : "The video couldn't be saved. Check there's space on your iPhone and record again. (\(error?.localizedDescription ?? "unknown error"))") }
         }
     }
 

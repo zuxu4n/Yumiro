@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // Plain building blocks on top of the system's own controls, colours and fonts. No look of its own: this is a
 // starting point to design from.
@@ -7,6 +8,16 @@ extension Color {
     /// The face guides and the Position oval: cyan, so they read on any skin tone.
     static let faceGuide = Color(red: 0.2, green: 0.85, blue: 0.95)
 }
+
+/// Movement (scrolling a rail to its pick, zooming back to fit, panels sliding) is left out when Reduce Motion is on;
+/// fades stay, since they don't move anything.
+enum Motion {
+    static var movement: Animation? { UIAccessibility.isReduceMotionEnabled ? nil : .default }
+    static func movement(_ animation: Animation) -> Animation? { UIAccessibility.isReduceMotionEnabled ? nil : animation }
+}
+
+/// `withAnimation` for changes that move things, skipped under Reduce Motion.
+func withMovement<R>(_ body: () throws -> R) rethrows -> R { try withAnimation(Motion.movement, body) }
 
 enum Space {
     static let xs: CGFloat = 4, s: CGFloat = 8, m: CGFloat = 12, l: CGFloat = 16, xl: CGFloat = 24, xxl: CGFloat = 32
@@ -129,8 +140,7 @@ struct HintText: View {
         Text(text)
             .font(.footnote)
             .foregroundStyle(.secondary)
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
+            .fixedSize(horizontal: false, vertical: true)   // wraps as far as it needs; never cut off
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

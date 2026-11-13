@@ -63,7 +63,7 @@ struct CameraView: View {
             .font(.footnote)
             .padding(.horizontal, 12).frame(height: 30)
             .background(.regularMaterial, in: Capsule())
-            .animation(.default, value: camera.recording)
+            .animation(Motion.movement, value: camera.recording)
             Spacer()
             StudioIconButton(icon: "arrow.triangle.2.circlepath", label: "Switch camera", onPhoto: true) { camera.switchCamera() }
                 .disabled(camera.recording)
@@ -97,7 +97,7 @@ struct CameraView: View {
                     .fill(.red)
                     .frame(width: camera.recording ? 30 : 62, height: camera.recording ? 30 : 62)
             }
-            .animation(.default, value: camera.recording)
+            .animation(Motion.movement, value: camera.recording)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(camera.recording ? "Stop recording" : "Record")
@@ -123,7 +123,7 @@ struct LookControls: View {
             HStack(spacing: Space.s) {
                 ValueSlider(value: Binding(get: { control.get(look) }, set: { control.set(&look, $0) }), range: control.range)
                     .accessibilityLabel(control.name)
-                ResetButton(label: "Reset \(control.name)") { withAnimation { control.set(&look, 0) } }
+                ResetButton(label: "Reset \(control.name)") { withMovement { control.set(&look, 0) } }
                     .disabled(abs(control.get(look)) < 0.001)
             }
             .padding(.leading, Space.l).padding(.trailing, Space.s)

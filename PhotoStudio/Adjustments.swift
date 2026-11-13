@@ -381,12 +381,12 @@ struct AdjustPanel<Accessory: View>: View {
 
     private func confirmCrop() {
         confirmed += 1
-        withAnimation { tool = lastTool }
+        withMovement { tool = lastTool }
     }
 
     private func cancelCrop() {
         if let e = cropEntry { change { $0.crop = e.crop; $0.cropRect = e.rect } }
-        withAnimation { tool = lastTool }
+        withMovement { tool = lastTool }
     }
 
     /// The tools inside Adjust; the picked one is in the accent colour, and a dot marks a changed one.
@@ -395,7 +395,7 @@ struct AdjustPanel<Accessory: View>: View {
             ForEach(AdjustTool.allCases.filter { !$0.photoOnly }) { t in
                 let on = t == tool
                 Button {
-                    withAnimation { tool = t }
+                    withMovement { tool = t }
                 } label: {
                     VStack(spacing: 4) {
                         Image(systemName: t.icon)
@@ -522,7 +522,7 @@ struct AdjustPanel<Accessory: View>: View {
             HStack(spacing: 0) {
                 ForEach([AdjustTool.crop, .rotate]) { t in
                     Button {
-                        withAnimation { tool = t }
+                        withMovement { tool = t }
                     } label: {
                         VStack(spacing: 4) {
                             Image(systemName: t.icon)
@@ -551,7 +551,7 @@ struct AdjustPanel<Accessory: View>: View {
                     }
                     .onAppear { proxy.scrollTo(tool, anchor: .center) }
                     .onChange(of: tool) { _, selected in
-                        withAnimation { proxy.scrollTo(selected, anchor: .center) }
+                        withMovement { proxy.scrollTo(selected, anchor: .center) }
                     }
                 }
             }
@@ -564,7 +564,7 @@ struct AdjustPanel<Accessory: View>: View {
         let on = t == tool
         let changed = t.isChanged(adjust)
         return Button {
-            withAnimation { tool = t }
+            withMovement { tool = t }
             // One tap on Auto turns it on (one undo step); its slider then sets how much.
             if t == .auto && !changed { change { $0.auto = Adjustments.autoStart } }
             if t == .looks && !changed { change { $0.lookAmount = Adjustments.lookStart } }

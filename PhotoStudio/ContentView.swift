@@ -64,14 +64,14 @@ struct ContentView: View {
             if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
                 Task {
                     do { movie = try await item.loadTransferable(type: PickedMovie.self) }
-                    catch { model.error = "This video can't be opened (\(error.localizedDescription))." }
+                    catch { model.error = "This video can't be opened. Try another video, or open it in Photos first so it downloads. (\(error.localizedDescription))" }
                 }
                 return
             }
             zoom = 1; pan = .zero
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self) { await model.load(data: data) }
-                else { model.error = "This photo can't be opened. It may still be downloading from iCloud." }
+                else { model.error = "This photo can't be opened. If it's in iCloud, open it in Photos so it downloads, then try again." }
             }
         }
         .fullScreenCover(isPresented: $showCamera) { CameraView() }
@@ -79,10 +79,10 @@ struct ContentView: View {
             WelcomeView { welcomeSeen = true; showWelcome = false }
                 .interactiveDismissDisabled(!welcomeSeen)
         }
-        .alert("Something went wrong", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
+        .alert(errorParts.title, isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(model.error ?? "")
+            Text(errorParts.next)
         }
         .task {
             if !welcomeSeen { showWelcome = true }
@@ -103,6 +103,21 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             model.noteMemoryWarning()
         }
+    }
+
+    /// Moves or resizes the crop frame one step without a drag (one undo step), for VoiceOver and keyboards.
+    private func stepCrop(_ handle: CropHandle, _ dx: CGFloat, _ dy: CGFloat) {
+        let frame = model.adjust.cropFrame(for: shownSize)
+        model.sliderEditing(true)
+        model.adjust.cropRect = Adjustments.dragged(frame, handle, by: CGVector(dx: dx, dy: dy), keepShape: model.adjust.crop != .free)
+        model.sliderEditing(false)
+    }
+
+    /// An error's first sentence (what failed) as the alert's title, the rest (what to do) as its message.
+    private var errorParts: (title: String, next: String) {
+        let e = model.error ?? ""
+        guard let r = e.range(of: ". ") else { return (e, "") }
+        return (String(e[..<r.lowerBound]), String(e[r.upperBound...]))
     }
 
     /// Opens the photo picker; a tool picked on the home screen is the one the photo opens in.
@@ -150,6 +165,7 @@ struct ContentView: View {
                 .buttonStyle(PhotoEditorTopBarButtonStyle(neutral: true))
                 .disabled(model.busy != nil)
                 .accessibilityLabel("Close photo")
+                .accessibilityShowsLargeContentViewer { Label("Close photo", systemImage: "xmark") }
                 .accessibilitySortPriority(3)
 
                 Spacer(minLength: 0)
@@ -162,6 +178,7 @@ struct ContentView: View {
                 .buttonStyle(PhotoEditorTopBarButtonStyle(primary: true))
                 .disabled(model.busy != nil)
                 .accessibilityHint("Saves a copy to Photos")
+                .accessibilityShowsLargeContentViewer { Label("Save", systemImage: "square.and.arrow.down") }
             }
 
             HStack(spacing: 4) {
@@ -173,6 +190,7 @@ struct ContentView: View {
                 .buttonStyle(PhotoEditorTopBarButtonStyle())
                 .disabled(!model.canUndo || model.busy != nil)
                 .accessibilityLabel("Undo")
+                .accessibilityShowsLargeContentViewer { Label("Undo", systemImage: "arrow.uturn.backward") }
                 .accessibilitySortPriority(2)
 
                 Button {
@@ -183,6 +201,7 @@ struct ContentView: View {
                 .buttonStyle(PhotoEditorTopBarButtonStyle())
                 .disabled(!model.canRedo || model.busy != nil)
                 .accessibilityLabel("Redo")
+                .accessibilityShowsLargeContentViewer { Label("Redo", systemImage: "arrow.uturn.forward") }
                 .accessibilitySortPriority(1)
             }
         }
@@ -257,6 +276,18 @@ struct ContentView: View {
                                     CropFrameOverlay(frame: model.adjust.cropFrame(for: shownSize), active: cropDrag != nil, edges: model.adjust.crop == .free)
                                         .aspectRatio(shownSize, contentMode: .fit)
                                         .allowsHitTesting(false)
+                                        // The frame is dragged on the photo; VoiceOver and keyboard users move and resize it in steps.
+                                        .accessibilityElement()
+                                        .accessibilityLabel("Crop frame")
+                                        .accessibilityHint("Use the actions to move or resize the crop")
+                                        .accessibilityActions {
+                                            Button("Move crop left") { stepCrop(.move, -0.05, 0) }
+                                            Button("Move crop right") { stepCrop(.move, 0.05, 0) }
+                                            Button("Move crop up") { stepCrop(.move, 0, -0.05) }
+                                            Button("Move crop down") { stepCrop(.move, 0, 0.05) }
+                                            Button("Make crop larger") { stepCrop(.side(1, 1), 0.05, 0.05) }
+                                            Button("Make crop smaller") { stepCrop(.side(1, 1), -0.05, -0.05) }
+                                        }
                                 } else if model.adjustTool == .rotate, sliding {
                                     StraightenGrid().aspectRatio(shownSize, contentMode: .fit).allowsHitTesting(false)
                                 }
@@ -423,14 +454,19 @@ struct ContentView: View {
                 .background(canvasControlBackground(active: comparing))
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .onLongPressGesture(minimumDuration: 0, maximumDistance: 60, pressing: { comparing = $0 }, perform: {})
-                .accessibilityLabel("Hold to compare with the original")
+                .accessibilityLabel("Compare with the original")
+                .accessibilityValue(comparing ? "Showing the original" : "Showing your edits")
+                .accessibilityHint("Hold to see the original. With VoiceOver or a keyboard, activate to switch.")
                 .accessibilityAddTraits(.isButton)
+                .accessibilityAction { comparing.toggle() }   // a hold has no keyboard or VoiceOver equivalent
+                .accessibilityShowsLargeContentViewer { Label("Compare", systemImage: "square.split.2x1") }
                 .opacity(model.busy == nil && !cropOn ? 1 : 0)   // in Crop the frame's corner is there
                 .allowsHitTesting(!cropOn)
+                .accessibilityHidden(model.busy != nil || cropOn)   // hidden on screen, so hidden from VoiceOver too
             Spacer()
             if zoom > 1.01 {
                 Button {
-                    withAnimation { zoom = 1; pan = .zero }
+                    withMovement { zoom = 1; pan = .zero }
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: "arrow.down.right.and.arrow.up.left")
@@ -503,7 +539,7 @@ struct ContentView: View {
             guard twoFingers.isEmpty else { return }
             pinchStart = nil
             dragStart = nil
-            withAnimation(.easeOut(duration: 0.2)) {
+            withAnimation(Motion.movement(.easeOut(duration: 0.2))) {
                 if zoom < 1.05 { zoom = 1; pan = .zero } else { pan = clampedPan(pan, zoom: zoom, view: view) }
             }
         }
@@ -578,7 +614,7 @@ struct ContentView: View {
                 }
                 .padding(.horizontal, Space.s)
             }
-            .onChange(of: model.tool) { _, t in withAnimation { proxy.scrollTo(t, anchor: .center) } }
+            .onChange(of: model.tool) { _, t in withMovement { proxy.scrollTo(t, anchor: .center) } }
             .onAppear { proxy.scrollTo(model.tool, anchor: .center) }
         }
         .frame(height: 66)
@@ -628,6 +664,7 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(t.rawValue + (changed ? ", changed" : ""))
         .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer { Label(t.rawValue, systemImage: t.icon) }   // the editor caps text size
     }
 
     /// Whether a tool has changed the photo (for the dot in the tool bar). Face and Warp count the selected face.
@@ -758,7 +795,7 @@ struct ContentView: View {
                 warpPanel
             }
         }
-        .animation(.default, value: model.tool)
+        .animation(Motion.movement, value: model.tool)
         .onChange(of: model.smooth) { _, _ in model.renderPreview() }
         .onChange(of: model.enhanceStrength) { _, _ in model.dragEnhanceStrength() }
         .onChange(of: model.slim) { _, _ in model.renderPreview() }
@@ -831,14 +868,14 @@ struct ContentView: View {
                 HStack(spacing: Space.xs) {
                     ForEach(FaceArea.allCases) { a in
                         faceNavigationButton(a.rawValue, selected: a == area, edited: changed(a), category: true) {
-                            withAnimation { area = a }
+                            withMovement { area = a }
                         }
                         .id(a)
                     }
                 }
             }
             .onAppear { proxy.scrollTo(area, anchor: .center) }
-            .onChange(of: area) { _, a in withAnimation { proxy.scrollTo(a, anchor: .center) } }
+            .onChange(of: area) { _, a in withMovement { proxy.scrollTo(a, anchor: .center) } }
         }
         .sensoryFeedback(.selection, trigger: area)
     }
@@ -857,7 +894,7 @@ struct ContentView: View {
                 }
             }
             .onAppear { proxy.scrollTo(subtab, anchor: .center) }
-            .onChange(of: subtab) { _, sub in withAnimation { proxy.scrollTo(sub, anchor: .center) } }
+            .onChange(of: subtab) { _, sub in withMovement { proxy.scrollTo(sub, anchor: .center) } }
             .id(area)
         }
         .sensoryFeedback(.selection, trigger: subtab)
@@ -1002,6 +1039,12 @@ struct ContentView: View {
                 }
             }
             .frame(height: FaceControlLayout.rowHeight)
+            // The oval is dragged on the photo; VoiceOver and keyboard users move it in steps instead.
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(named: "Move oval left") { model.nudgePosition(dx: -1, dy: 0) }
+            .accessibilityAction(named: "Move oval right") { model.nudgePosition(dx: 1, dy: 0) }
+            .accessibilityAction(named: "Move oval up") { model.nudgePosition(dx: 0, dy: -1) }
+            .accessibilityAction(named: "Move oval down") { model.nudgePosition(dx: 0, dy: 1) }
 
             faceControlFooter(unavailable: unavailable)
         }
@@ -1073,7 +1116,7 @@ struct ContentView: View {
     private var faceCaption: String {
         if model.faceCount == 0 { return "No face found in this photo" }
         if !model.reshaping, feature == nil { return "\(area.rawValue) \(subtab) is coming soon" }
-        if !model.reshaping, let f = feature, f.needsMesh, !model.selectedHasMesh { return "Couldn't map this face closely enough for \(subtab)" }
+        if !model.reshaping, let f = feature, f.needsMesh, !model.selectedHasMesh { return "Couldn't map this face closely enough for \(subtab). Try a sharper photo with the face towards the camera" }
         let hint = model.reshaping ? "" : feature?.hint ?? ""
         if model.faceCount == 1 { return hint }
         let which = "Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch"
@@ -1328,14 +1371,14 @@ struct ContentView: View {
                     HStack(spacing: Space.xs) {
                         ForEach(RetouchArea.allCases) { a in
                             faceNavigationButton(a.rawValue, selected: a == retouchArea, edited: retouchChanged(a), category: true) {
-                                withAnimation { retouchArea = a }
+                                withMovement { retouchArea = a }
                             }
                             .id(a)
                         }
                     }
                 }
                 .onAppear { proxy.scrollTo(retouchArea, anchor: .center) }
-                .onChange(of: retouchArea) { _, a in withAnimation { proxy.scrollTo(a, anchor: .center) } }
+                .onChange(of: retouchArea) { _, a in withMovement { proxy.scrollTo(a, anchor: .center) } }
             }
             .sensoryFeedback(.selection, trigger: retouchArea)
             ScrollViewReader { proxy in
@@ -1352,7 +1395,7 @@ struct ContentView: View {
                     }
                 }
                 .onAppear { proxy.scrollTo(sub, anchor: .center) }
-                .onChange(of: sub) { _, o in withAnimation { proxy.scrollTo(o, anchor: .center) } }
+                .onChange(of: sub) { _, o in withMovement { proxy.scrollTo(o, anchor: .center) } }
                 .id(retouchArea)
             }
             .sensoryFeedback(.selection, trigger: sub)
