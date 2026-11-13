@@ -22,7 +22,7 @@ enum EyeLiner {
             for e in eyes.compactMap({ $0 }) {
                 // A face turned far to one side: its far eye is foreshortened and its lid line unreliable.
                 if e.width < 0.55 * (widths.max() ?? 0) { continue }
-                draw(e, strength: retouch[i].liner, on: &out)
+                draw(e, style: LinerStyle(rawValue: retouch[i].linerStyle) ?? .winged, strength: retouch[i].liner, on: &out)
             }
         }
         return out
@@ -46,6 +46,7 @@ enum EyeLiner {
     struct Eye {
         var lid: [CGPoint]       // the upper lash line from the inner corner to the outer, image pixels
         var opening: [CGPoint]   // the eye's opening, image pixels
+        var lower: [CGPoint]     // the lower lid from the outer corner in, image pixels
         var centre: CGPoint
         var width: CGFloat       // corner to corner, pixels
         var contrast: CGFloat    // how unreliable the lid looked: the snap's average move as a fraction of the width, plus 1 if it mostly found no lash line
@@ -72,7 +73,7 @@ enum EyeLiner {
         // darkest place before the first clear rise to lighter skin. Starting inside means a glasses frame or a crease
         // further out is never reached, even where the mesh has placed the lid too high.
         var moves = [CGFloat](repeating: 0, count: lid.count)
-        let start = -width * 0.14, stop = width * 0.08, step = max(0.5, width / 70)
+        let start = -width * 0.14, stop = width * 0.025, step = max(0.5, width / 70)   // hugs the eye: barely outward, so heavy lashes don't lift it
         for k in 1..<(lid.count - 1) {
             let n = normal(lid, k, away: centre)
             var minY: CGFloat = 2, at: CGFloat = 0, rose = false
@@ -96,7 +97,7 @@ enum EyeLiner {
             let n = normal(lid, k, away: centre)
             lid[k] = CGPoint(x: lid[k].x + n.x * smooth[k], y: lid[k].y + n.y * smooth[k])
         }
-        return Eye(lid: lid, opening: catmullRom(opening + [opening[0]], 6), centre: centre, width: width, contrast: contrast)
+        return Eye(lid: lid, opening: catmullRom(opening + [opening[0]], 6), lower: [outer] + lower, centre: centre, width: width, contrast: contrast)
     }
 
     /// The unit normal at point k of a line, on the side away from `away`.
@@ -141,38 +142,63 @@ enum EyeLiner {
         return out
     }
 
-    /// The liner's outline: along the lash line, a tapered wing, and back along its top edge.
-    static func outline(_ e: Eye, strength: Float) -> [CGPoint] {
+    /// The liner's outline: along the lash line, a wing, and back along its top edge. The width grows from a point at
+    /// the inner corner to `style.thickness` of the eye's width over the outer third. The wing leaves the outer corner
+    /// along the eye's own axis turned `style.wingAngle` upwards (away from the eye, so each eye gets its own mirror
+    /// image), reaches `style.wingLength` of the eye's width and ends in a sharp point.
+    static func outline(_ e: Eye, style: LinerStyle) -> [CGPoint] {
         let curve = catmullRom(e.lid, 8)
-        let maxW = e.width * 0.05 * CGFloat(0.75 + 0.25 * strength)
+        let maxW = e.width * style.thickness
         var lowerEdge: [CGPoint] = [], upperEdge: [CGPoint] = []
         for k in curve.indices {
             let t = CGFloat(k) / CGFloat(curve.count - 1)
-            let s = min(max(t / 0.7, 0), 1)
-            let w = maxW * (0.06 + 0.94 * s * s * (3 - 2 * s))   // a point at the inner corner, full over the outer third
+            let s = min(max(t / 0.65, 0), 1)
+            let w = maxW * (0.08 + 0.92 * s * s * (3 - 2 * s))
             let n = normal(curve, k, away: e.centre)
             lowerEdge.append(curve[k])
             upperEdge.append(CGPoint(x: curve[k].x + n.x * w, y: curve[k].y + n.y * w))
         }
-        // The wing leaves the outer corner along the lash line's direction there, turned 28 degrees upward.
-        let end = curve[curve.count - 1], before = curve[max(0, curve.count - 4)]
-        let tl = max(1e-6, hypot(end.x - before.x, end.y - before.y))
-        let tx = (end.x - before.x) / tl, ty = (end.y - before.y) / tl
-        let n = normal(curve, curve.count - 1, away: e.centre)
-        let a: CGFloat = 28 * .pi / 180
-        let dx = tx * cos(a) + n.x * sin(a), dy = ty * cos(a) + n.y * sin(a)
-        let tip = CGPoint(x: end.x + dx * e.width * 0.17, y: end.y + dy * e.width * 0.17)
-        return lowerEdge + [tip] + upperEdge.reversed()
+        let end = curve[curve.count - 1], start = curve[0]
+        let al = max(1e-6, hypot(end.x - start.x, end.y - start.y))
+        let ax = (end.x - start.x) / al, ay = (end.y - start.y) / al        // along the eye, inner to outer corner
+        var up = CGPoint(x: -ay, y: ax)
+        if up.y > 0 { up = CGPoint(x: -up.x, y: -up.y) }                    // upwards in the photo
+        let a = style.wingAngle * .pi / 180
+        let dx = ax * cos(a) + up.x * sin(a), dy = ay * cos(a) + up.y * sin(a)
+        let len = e.width * style.wingLength
+        let tip = CGPoint(x: end.x + dx * len, y: end.y + dy * len)
+        // The wing's top edge bows slightly inward, so the point is fine and the wing flicks up rather than bulging.
+        let top = upperEdge[upperEdge.count - 1]
+        let bow = CGPoint(x: (top.x + tip.x) / 2 - up.x * maxW * 0.25, y: (top.y + tip.y) / 2 - up.y * maxW * 0.25)
+        return lowerEdge + [tip, bow] + upperEdge.reversed()
     }
 
-    private static func draw(_ e: Eye, strength k: Float, on img: inout RGBAImage) {
-        let poly = outline(e, strength: k)
-        let pad = Int(e.width * 0.1) + 3
-        let x0 = max(0, Int(poly.map(\.x).min()!) - pad), x1 = min(img.width, Int(poly.map(\.x).max()!) + pad)
-        let y0 = max(0, Int(poly.map(\.y).min()!) - pad), y1 = min(img.height, Int(poly.map(\.y).max()!) + pad)
+    /// Bold's soft line under the outer part of the lower lid, from the outer corner about halfway in.
+    static func lowerLine(_ e: Eye, style: LinerStyle) -> [CGPoint]? {
+        guard style.lowerLid, e.lower.count > 3 else { return nil }
+        let curve = catmullRom(Array(e.lower.prefix(e.lower.count * 11 / 20 + 1)), 8)
+        let maxW = e.width * 0.035
+        var inner: [CGPoint] = [], outer: [CGPoint] = []
+        for k in curve.indices {
+            let t = CGFloat(k) / CGFloat(curve.count - 1)       // 0 at the outer corner
+            let w = maxW * (1 - t * t)
+            let n = normal(curve, k, away: e.centre)
+            inner.append(curve[k])
+            outer.append(CGPoint(x: curve[k].x + n.x * w, y: curve[k].y + n.y * w))
+        }
+        return inner + outer.reversed()
+    }
+
+    private static func draw(_ e: Eye, style: LinerStyle, strength k: Float, on img: inout RGBAImage) {
+        let poly = outline(e, style: style)
+        let lowerPoly = lowerLine(e, style: style)
+        let all = poly + (lowerPoly ?? [])
+        let pad = Int(e.width * 0.06) + 3
+        let x0 = max(0, Int(all.map(\.x).min()!) - pad), x1 = min(img.width, Int(all.map(\.x).max()!) + pad)
+        let y0 = max(0, Int(all.map(\.y).min()!) - pad), y1 = min(img.height, Int(all.map(\.y).max()!) + pad)
         let w = x1 - x0, h = y1 - y0
         guard w > 2, h > 2 else { return }
-        func fill(_ pts: [CGPoint], gray: CGFloat) -> [UInt8] {
+        func fill(_ pts: [CGPoint]) -> [UInt8] {
             var bytes = [UInt8](repeating: 0, count: w * h)
             bytes.withUnsafeMutableBytes { buf in
                 guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
@@ -180,7 +206,7 @@ enum EyeLiner {
                 ctx.setShouldAntialias(true)
                 ctx.translateBy(x: 0, y: CGFloat(h))
                 ctx.scaleBy(x: 1, y: -1)
-                ctx.setFillColor(gray: gray, alpha: 1)
+                ctx.setFillColor(gray: 1, alpha: 1)
                 ctx.beginPath()
                 ctx.addLines(between: pts.map { CGPoint(x: $0.x - CGFloat(x0), y: $0.y - CGFloat(y0)) })
                 ctx.closePath()
@@ -188,33 +214,75 @@ enum EyeLiner {
             }
             return bytes
         }
-        var mask = fill(poly, gray: 1)
-        // Soften the edge in proportion to the line's width, like a pencil rather than a pen.
-        let soft = UInt32(max(1, Int(e.width * 0.012)) | 1)
-        if soft > 1 {
-            var blurred = [UInt8](repeating: 0, count: w * h)
-            mask.withUnsafeMutableBytes { sb in
-                blurred.withUnsafeMutableBytes { db in
+        func blurred(_ m: [UInt8], _ k: Int) -> [UInt8] {
+            guard k > 1 else { return m }
+            var src = m, out = [UInt8](repeating: 0, count: w * h)
+            src.withUnsafeMutableBytes { sb in
+                out.withUnsafeMutableBytes { db in
                     var s = vImage_Buffer(data: sb.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
                     var d = vImage_Buffer(data: db.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
-                    vImageTentConvolve_Planar8(&s, &d, nil, 0, 0, soft, soft, 0, vImage_Flags(kvImageEdgeExtend))
+                    vImageTentConvolve_Planar8(&s, &d, nil, 0, 0, UInt32(k | 1), UInt32(k | 1), 0, vImage_Flags(kvImageEdgeExtend))
                 }
             }
-            mask = blurred
+            return out
         }
-        let open = fill(e.opening, gray: 1)   // never on the eye itself
-        let a = k * 0.9
+        // A crisp line, like liquid liner: the anti-aliased edge plus at most a pixel or two of softening on big photos.
+        let line = blurred(fill(poly), Int(e.width * 0.006))
+        // Bold's lower line is smudged, like pencil.
+        let low = lowerPoly.map { blurred(fill($0), max(3, Int(e.width * 0.03))) }
+        let open = fill(e.opening)   // never on the eye itself
         for y in 0..<h {
             for x in 0..<w {
-                let m = Float(mask[y * w + x]) * Float(255 - open[y * w + x]) / 65025 * a
+                let p = y * w + x
+                let cover = max(Float(line[p]), Float(low?[p] ?? 0) * 0.75) / 255
+                let m = cover * Float(255 - open[p]) / 255 * k   // the slider fades it; the shape stays
                 guard m > 0.002 else { continue }
                 let i = ((y0 + y) * img.width + x0 + x) * 4
                 for c in 0..<3 {
                     let v = Float(img.pixels[i + c]) / 255
-                    let dark = min(v, 0.045 + v * 0.22)   // near black, with the texture under it still showing
-                    img.pixels[i + c] = UInt8(max(0, min(255, (v + (dark - v) * m) * 255 + 0.5)))
+                    let ink = min(v, 0.03 + v * 0.07)   // near-black ink; a trace of the skin's light keeps it from looking cut out
+                    img.pixels[i + c] = UInt8(max(0, min(255, (v + (ink - v) * m) * 255 + 0.5)))
                 }
             }
         }
     }
+}
+
+/// Liner's looks, our own shapes. Thickness and wing length are fractions of the eye's width.
+enum LinerStyle: Int, CaseIterable {
+    case natural = 0, winged = 1, bold = 2
+
+    var name: String {
+        switch self {
+        case .natural: return "Natural"
+        case .winged: return "Winged"
+        case .bold: return "Bold"
+        }
+    }
+
+    var thickness: CGFloat {
+        switch self {
+        case .natural: return 0.05
+        case .winged: return 0.085
+        case .bold: return 0.125
+        }
+    }
+
+    var wingLength: CGFloat {
+        switch self {
+        case .natural: return 0.22
+        case .winged: return 0.46
+        case .bold: return 0.5
+        }
+    }
+
+    var wingAngle: CGFloat {
+        switch self {
+        case .natural: return 14
+        case .winged: return 19
+        case .bold: return 22
+        }
+    }
+
+    var lowerLid: Bool { self == .bold }
 }

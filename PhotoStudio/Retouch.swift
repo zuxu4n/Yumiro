@@ -14,7 +14,8 @@ struct FaceRetouch: Equatable {
     var lips: Float = 0        // Makeup: a rose tint on the lips
     var blush: Float = 0       // a soft pink on the apples of the cheeks
     var brows: Float = 0       // fuller, deeper brows
-    var liner: Float = 0       // a dark line along each upper lash line, with a short wing
+    var liner: Float = 0       // a dark line along each upper lash line, with a wing (EyeLiner)
+    var linerStyle = LinerStyle.winged.rawValue
     var usesRepair: Bool { blemish > 0.001 || wrinkles > 0.001 || underEyes > 0.001 }
     var usesMakeup: Bool { lips > 0.001 || blush > 0.001 || brows > 0.001 || liner > 0.001 }
     var isOff: Bool { teeth <= 0.001 && eyes <= 0.001 && tone <= 0.001 && !usesRepair && !usesMakeup }

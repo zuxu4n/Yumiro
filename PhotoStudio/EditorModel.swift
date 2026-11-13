@@ -62,6 +62,7 @@ final class EditorModel: ObservableObject {
     @Published var makeupBlush: Float = 0
     @Published var makeupBrows: Float = 0
     @Published var makeupLiner: Float = 0
+    @Published var linerStyle: LinerStyle = .winged   // Retouch › Liner's look on the selected face
     @Published var hairShade: HairShade = .brown   // Retouch › Hair: the colour, and how far the hair goes to it
     @Published var hairAmount: Float = 0
     /// The hair on the photo (HairColor.side square, over the whole photo), found the first time Hair is used.
@@ -214,17 +215,27 @@ final class EditorModel: ObservableObject {
     /// The Retouch sliders as the selected face's values.
     private var retouchValues: FaceRetouch {
         FaceRetouch(teeth: teeth, eyes: brightEyes, tone: tone, blemish: blemish, wrinkles: wrinkles, underEyes: underEyes,
-                    lips: makeupLips, blush: makeupBlush, brows: makeupBrows, liner: makeupLiner)
+                    lips: makeupLips, blush: makeupBlush, brows: makeupBrows, liner: makeupLiner, linerStyle: linerStyle.rawValue)
     }
 
     private func showRetouch(_ r: FaceRetouch) {
         teeth = r.teeth; brightEyes = r.eyes; tone = r.tone
         blemish = r.blemish; wrinkles = r.wrinkles; underEyes = r.underEyes
         makeupLips = r.lips; makeupBlush = r.blush; makeupBrows = r.brows; makeupLiner = r.liner
+        linerStyle = LinerStyle(rawValue: r.linerStyle) ?? .winged
     }
 
     /// Whether any Retouch slider is moved on the selected face.
     var retouchMoved: Bool { !retouchValues.isOff || hairAmount > 0.001 }
+
+    /// Picks the selected face's Liner look (one undo step).
+    func setLinerStyle(_ style: LinerStyle) {
+        guard style != linerStyle else { return }
+        sliderEditing(true)
+        linerStyle = style
+        sliderEditing(false)
+        renderPreview()
+    }
 
     /// Picks the hair colour (one undo step when the hair is already coloured).
     func setHairShade(_ shade: HairShade) {

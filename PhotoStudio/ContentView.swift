@@ -1315,7 +1315,8 @@ struct ContentView: View {
 
     /// Retouch reuses Face's stacked rails and focused slider: a category, its options, one slider.
     private var retouchPanel: some View {
-        let sub = retouchArea == .hair ? model.hairShade.rawValue : retouchSubtabs[retouchArea] ?? retouchArea.subtabs[0]
+        let sub = retouchArea == .hair ? model.hairShade.rawValue
+            : retouchArea == .liner ? model.linerStyle.name : retouchSubtabs[retouchArea] ?? retouchArea.subtabs[0]
         return VStack(alignment: .leading, spacing: 0) {
             ScrollViewReader { proxy in
                 FaceNavigationRail {
@@ -1339,6 +1340,7 @@ struct ContentView: View {
                             faceNavigationButton(option, selected: option == sub, edited: retouchChanged(retouchArea, option), category: false) {
                                 retouchSubtabs[retouchArea] = option
                                 if retouchArea == .hair, let shade = HairShade(rawValue: option) { model.setHairShade(shade) }
+                                if retouchArea == .liner, let style = LinerStyle.allCases.first(where: { $0.name == option }) { model.setLinerStyle(style) }
                             }
                             .id(option)
                         }
@@ -1358,6 +1360,7 @@ struct ContentView: View {
 
     private func retouchChanged(_ a: RetouchArea, _ sub: String? = nil) -> Bool {
         if a == .hair { return model.hairAmount > 0.001 && (sub == nil || sub == model.hairShade.rawValue) }
+        if a == .liner { return model.makeupLiner > 0.001 && (sub == nil || sub == model.linerStyle.name) }
         return (sub.map { [$0] } ?? a.subtabs).contains { o in a.feature(o).map { abs(model[keyPath: $0.value]) > 0.001 } ?? false }
     }
 
@@ -1732,7 +1735,7 @@ private enum BodyOption: String, CaseIterable, Identifiable {
 
 /// Retouch's categories and their options. Each option is one of the selected face's colour changes.
 private enum RetouchArea: String, CaseIterable, Identifiable {
-    case skin = "Skin", teeth = "Teeth", eyes = "Eyes", makeup = "Makeup", hair = "Hair"
+    case skin = "Skin", teeth = "Teeth", eyes = "Eyes", makeup = "Makeup", liner = "Liner", hair = "Hair"
     var id: String { rawValue }
 
     var subtabs: [String] {
@@ -1740,7 +1743,8 @@ private enum RetouchArea: String, CaseIterable, Identifiable {
         case .skin: return ["Blemishes", "Wrinkles", "Under eyes", "Tone"]
         case .teeth: return ["Whiten"]
         case .eyes: return ["Brighten"]
-        case .makeup: return ["Lips", "Blush", "Brows", "Liner"]
+        case .makeup: return ["Lips", "Blush", "Brows"]
+        case .liner: return LinerStyle.allCases.map(\.name)
         case .hair: return HairShade.allCases.map(\.rawValue)
         }
     }
@@ -1756,7 +1760,7 @@ private enum RetouchArea: String, CaseIterable, Identifiable {
         case (.makeup, "Lips"): return .lips
         case (.makeup, "Blush"): return .blush
         case (.makeup, "Brows"): return .brows
-        case (.makeup, "Liner"): return .liner
+        case (.liner, _): return .liner
         case (.hair, _): return .hair
         default: return nil
         }
@@ -1810,7 +1814,7 @@ private enum RetouchFeature {
         case .lips: return ("None", "Rose")
         case .blush: return ("None", "Rosy")
         case .brows: return ("Original", "Fuller")
-        case .liner: return ("None", "Defined")
+        case .liner: return ("None", "Full")
         case .hair: return ("Original", "Full colour")
         }
     }
@@ -1826,7 +1830,7 @@ private enum RetouchFeature {
         case .lips: return "Adds a rose tint to the lips. Their shading and texture show through; teeth stay."
         case .blush: return "Adds a soft pink to the apples of the cheeks."
         case .brows: return "Deepens and fills in the eyebrows."
-        case .liner: return "Draws a fine dark line along each upper lash line, thickest at the outer corner, with a short wing. Not drawn on closed eyes or over glasses."
+        case .liner: return "Draws a crisp black line along each upper lash line with a wing: Natural is fine with a short flick, Winged a classic cat eye, Bold thick with a soft line under the outer lower lid. The slider fades it. Not drawn on closed eyes or over glasses."
         case .hair: return "Colours the hair with the picked shade, keeping its own highlights and strands. Works best on one person."
         }
     }
