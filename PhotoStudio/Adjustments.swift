@@ -27,6 +27,8 @@ enum CropRatio: String, CaseIterable, Identifiable {
 /// The Adjust settings, the same for photos and videos: crop, turn, flip and straighten, then light and colour.
 struct Adjustments: Equatable {
     var auto: Float = 0         // 0...1, how much of Auto (AutoTone, found from the photo) is faded in
+    var look: Look = .soft      // Looks: the look picked, and how much of it (0...1)
+    var lookAmount: Float = 0
     var brightness: Float = 0   // -1...1
     var contrast: Float = 0     // -1...1
     var saturation: Float = 0   // -1...1
@@ -41,8 +43,9 @@ struct Adjustments: Equatable {
 
     static let maxStraighten: Double = 15   // degrees
     static let autoStart: Float = 0.7       // what one tap on Auto gives
+    static let lookStart: Float = 0.8       // and on a look
 
-    var colorOff: Bool { auto <= 0.001 && abs(brightness) <= 0.001 && abs(contrast) <= 0.001 && abs(saturation) <= 0.001 && abs(warmth) <= 0.001 }
+    var colorOff: Bool { auto <= 0.001 && lookAmount <= 0.001 && abs(brightness) <= 0.001 && abs(contrast) <= 0.001 && abs(saturation) <= 0.001 && abs(warmth) <= 0.001 }
     var geometryOff: Bool { turns % 4 == 0 && !flipped && !flippedV && abs(straighten) <= 0.001 }
     var shapeOff: Bool { crop == .original && geometryOff }
     var isOff: Bool { colorOff && shapeOff }
@@ -141,6 +144,7 @@ struct Adjustments: Equatable {
                 t.targetNeutral = CIVector(x: 6500 - CGFloat(warmth) * 2000, y: 0)
                 out = t.outputImage ?? out
             }
+            if lookAmount > 0.001 { out = look.apply(out, amount: lookAmount) }   // last, over the other changes
             out = out.cropped(to: img.extent)
         }
         guard shape else { return out }
@@ -188,7 +192,7 @@ enum CropHandle: Equatable {
 
 /// The tools inside Adjust, in the order of the tool row.
 enum AdjustTool: String, CaseIterable, Identifiable {
-    case crop = "Crop", rotate = "Rotate", auto = "Auto", brightness = "Brightness", contrast = "Contrast", saturation = "Saturation", warmth = "Warmth"
+    case crop = "Crop", rotate = "Rotate", auto = "Auto", looks = "Looks", brightness = "Brightness", contrast = "Contrast", saturation = "Saturation", warmth = "Warmth"
     var id: String { rawValue }
 
     var icon: String {
@@ -196,6 +200,7 @@ enum AdjustTool: String, CaseIterable, Identifiable {
         case .crop: return "crop"
         case .rotate: return "crop.rotate"
         case .auto: return "wand.and.rays"
+        case .looks: return "camera.filters"
         case .brightness: return "sun.max"
         case .contrast: return "circle.lefthalf.filled"
         case .saturation: return "drop.halffull"
@@ -207,6 +212,7 @@ enum AdjustTool: String, CaseIterable, Identifiable {
     var value: WritableKeyPath<Adjustments, Float>? {
         switch self {
         case .auto: return \.auto
+        case .looks: return \.lookAmount
         case .brightness: return \.brightness
         case .contrast: return \.contrast
         case .saturation: return \.saturation
@@ -216,13 +222,14 @@ enum AdjustTool: String, CaseIterable, Identifiable {
     }
 
     /// Auto goes from off to full; the others from less to more, with none in the middle.
-    var range: ClosedRange<Float> { self == .auto ? 0...1 : -1...1 }
+    var range: ClosedRange<Float> { oneWay ? 0...1 : -1...1 }
+    var oneWay: Bool { self == .auto || self == .looks }
 
     /// The value as shown: Auto 0...100, the others −100...+100.
-    func label(_ v: Float) -> String { self == .auto ? "\(Int((v * 100).rounded()))" : ValueSlider.label(v) }
+    func label(_ v: Float) -> String { oneWay ? "\(Int((v * 100).rounded()))" : ValueSlider.label(v) }
 
     /// Tools only the photo editor has (Auto needs the photo to look at).
-    var photoOnly: Bool { self == .auto }
+    var photoOnly: Bool { self == .auto || self == .looks }
 
     func isChanged(_ a: Adjustments) -> Bool {
         switch self {
@@ -271,6 +278,7 @@ struct AdjustPanel<Accessory: View>: View {
                     photoColorHeader(path, compact: false)
                     photoColorHeader(path, compact: true)
                 }
+                if tool == .looks { lookPicker }
                 photoColorSlider(path)
             } else {
                 if photoCropStyle && tool == .crop { photoCropHeader } else { header }
@@ -441,6 +449,46 @@ struct AdjustPanel<Accessory: View>: View {
         .frame(height: 44)
     }
 
+    /// Looks: one tile per look, styled like the crop shapes. Picking one turns it on if it was off.
+    private var lookPicker: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    ForEach(Look.allCases) { l in
+                        let on = l == adjust.look
+                        Button {
+                            change {
+                                $0.look = l
+                                if $0.lookAmount < 0.001 { $0.lookAmount = Adjustments.lookStart }
+                            }
+                        } label: {
+                            Text(l.rawValue)
+                                .font(.caption2.weight(on ? .semibold : .regular))
+                                .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                                .padding(.horizontal, 12)
+                                .frame(minWidth: 58, minHeight: 36)
+                                .background {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(on ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
+                                }
+                                .overlay(alignment: .bottom) {
+                                    if on { Capsule().fill(Color.accentColor).frame(width: 14, height: 2).padding(.bottom, 3) }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Look, \(l.rawValue)")
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .id(l)
+                    }
+                }
+            }
+            .onAppear { proxy.scrollTo(adjust.look, anchor: .center) }
+        }
+        .frame(height: 44)
+        .sensoryFeedback(.selection, trigger: adjust.look)
+    }
+
     private func photoColorSlider(_ path: WritableKeyPath<Adjustments, Float>) -> some View {
         VStack(spacing: 0) {
             ValueSlider(value: valueBinding(path), range: tool.range, editing: editing, showsValue: false)
@@ -470,7 +518,7 @@ struct AdjustPanel<Accessory: View>: View {
     private var photoColorToolRow: some View {
         GeometryReader { geo in
             let geometryWidth = max(44, geo.size.width / 6)
-            let colorWidth = max(52, (geo.size.width - 2 * geometryWidth - 6) / 5)
+            let colorWidth = max(52, (geo.size.width - 2 * geometryWidth - 6) / 6)
             HStack(spacing: 0) {
                 ForEach([AdjustTool.crop, .rotate]) { t in
                     Button {
@@ -519,6 +567,7 @@ struct AdjustPanel<Accessory: View>: View {
             withAnimation { tool = t }
             // One tap on Auto turns it on (one undo step); its slider then sets how much.
             if t == .auto && !changed { change { $0.auto = Adjustments.autoStart } }
+            if t == .looks && !changed { change { $0.lookAmount = Adjustments.lookStart } }
         } label: {
             VStack(spacing: 2) {
                 Group {
