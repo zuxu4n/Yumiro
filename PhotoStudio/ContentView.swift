@@ -26,6 +26,8 @@ struct ContentView: View {
     @State private var brushRing = false       // show the Heal brush size while its slider moves
     @State private var area: FaceArea = .face          // the Face main tab shown
     @State private var subtabs: [FaceArea: String] = [:]  // the subtab picked in each main tab
+    @State private var retouchArea: RetouchArea = .skin   // Retouch's category shown, and its picked option in each
+    @State private var retouchSubtabs: [RetouchArea: String] = [:]
     @State private var reshapeDrag: Bool?      // Reshape on: nil until the finger moves, then true (pushing a face) or false (panning)
     @State private var positionDrag: Bool?     // Position shown: nil until the finger moves, then true (moving the oval) or false (panning)
     @State private var paintDrag: Bool?        // Heal › Brush or Erase: nil until the finger moves, then true (painting) or false (panning)
@@ -117,7 +119,7 @@ struct ContentView: View {
             canvas
             toolPanel
                 .padding(.horizontal, Space.l)
-                .padding(.top, model.tool == .face || model.tool == .reshape ? Space.s : Space.m)
+                .padding(.top, model.tool == .face || model.tool == .reshape || model.tool == .retouch ? Space.s : Space.m)
                 .padding(.bottom, Space.m)
                 .frame(maxWidth: .infinity, minHeight: 184, alignment: .center)
             Divider()
@@ -632,7 +634,7 @@ struct ContentView: View {
         switch t {
         case .enhance: return model.enhanceOn
         case .smooth: return model.smooth > 0.001
-        case .retouch: return model.teeth > 0.001 || model.brightEyes > 0.001 || model.tone > 0.001
+        case .retouch: return model.retouchMoved
         case .blur: return model.blur > 0.001 || model.background != .off
         case .heal: return false
         case .face: return model.faceSlidersMoved
@@ -675,10 +677,7 @@ struct ContentView: View {
             case .smooth:
                 smoothPanel
             case .retouch:
-                sliderRow("Whiten teeth", value: $model.teeth)
-                sliderRow("Brighten eyes", value: $model.brightEyes)
-                sliderRow("Even tone", value: $model.tone)
-                HintText(retouchCaption)
+                retouchPanel
             case .blur:
                 ModeTabs(items: BlurPanel.allCases, selection: Binding(get: { model.blurPanel }, set: { model.showBlurPanel($0) }),
                          title: { $0 == .remove ? "Remove" : $0.rawValue })
@@ -794,6 +793,9 @@ struct ContentView: View {
         .onChange(of: model.teeth) { _, _ in model.renderPreview() }
         .onChange(of: model.brightEyes) { _, _ in model.renderPreview() }
         .onChange(of: model.tone) { _, _ in model.renderPreview() }
+        .onChange(of: model.blemish) { _, _ in model.renderPreview() }
+        .onChange(of: model.wrinkles) { _, _ in model.renderPreview() }
+        .onChange(of: model.underEyes) { _, _ in model.renderPreview() }
         .onChange(of: model.blur) { _, _ in model.renderPreview() }
         .onChange(of: model.blurMode) { _, _ in model.updateBlurOverlay() }
     }
@@ -1211,10 +1213,120 @@ struct ContentView: View {
         }
     }
 
-    private var retouchCaption: String {
-        if model.faceCount == 0 { return "No face found in this photo" }
-        if model.faceCount == 1 { return "Colour only; the face's shape stays" }
-        return "Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch"
+    // MARK: Retouch
+
+    /// Retouch reuses Face's stacked rails and focused slider: a category, its options, one slider.
+    private var retouchPanel: some View {
+        let sub = retouchSubtabs[retouchArea] ?? retouchArea.subtabs[0]
+        return VStack(alignment: .leading, spacing: 0) {
+            ScrollViewReader { proxy in
+                FaceNavigationRail {
+                    HStack(spacing: Space.xs) {
+                        ForEach(RetouchArea.allCases) { a in
+                            faceNavigationButton(a.rawValue, selected: a == retouchArea, edited: retouchChanged(a), category: true) {
+                                withAnimation { retouchArea = a }
+                            }
+                            .id(a)
+                        }
+                    }
+                }
+                .onAppear { proxy.scrollTo(retouchArea, anchor: .center) }
+                .onChange(of: retouchArea) { _, a in withAnimation { proxy.scrollTo(a, anchor: .center) } }
+            }
+            .sensoryFeedback(.selection, trigger: retouchArea)
+            ScrollViewReader { proxy in
+                FaceNavigationRail {
+                    HStack(spacing: Space.xs) {
+                        ForEach(retouchArea.subtabs, id: \.self) { option in
+                            faceNavigationButton(option, selected: option == sub, edited: retouchChanged(retouchArea, option), category: false) {
+                                retouchSubtabs[retouchArea] = option
+                            }
+                            .id(option)
+                        }
+                    }
+                }
+                .onAppear { proxy.scrollTo(sub, anchor: .center) }
+                .onChange(of: sub) { _, o in withAnimation { proxy.scrollTo(o, anchor: .center) } }
+                .id(retouchArea)
+            }
+            .sensoryFeedback(.selection, trigger: sub)
+            if let f = retouchArea.feature(sub) {
+                focusedRetouchControls(f, category: retouchArea)
+            }
+        }
+    }
+
+    private func retouchChanged(_ a: RetouchArea, _ sub: String? = nil) -> Bool {
+        (sub.map { [$0] } ?? a.subtabs).contains { o in a.feature(o).map { abs(model[keyPath: $0.value]) > 0.001 } ?? false }
+    }
+
+    /// The same row as Face's one-way sliders (Smile, Define): slider, value badge and reset, then the footer.
+    private func focusedRetouchControls(_ f: RetouchFeature, category: RetouchArea) -> some View {
+        let value = model[keyPath: f.value]
+        let edited = abs(value) > 0.001
+        let unavailable = model.busy != nil || model.faceCount == 0
+        let valueLabel = String(Int((value * 100).rounded()))
+        let binding = Binding(get: { model[keyPath: f.value] }, set: { model[keyPath: f.value] = $0 })
+
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.s) {
+                ValueSlider(value: binding, range: 0...1, reset: 0, editing: { editing in
+                    sliding = editing
+                    model.sliderEditing(editing)
+                }, showsValue: false)
+                .overlay(alignment: .bottomLeading) {
+                    Capsule().fill(unavailable ? Color(.tertiaryLabel) : Color.secondary)
+                        .frame(width: 1.5, height: 9).padding(.bottom, 1)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                .disabled(unavailable)
+                .accessibilityLabel("\(category.rawValue), \(f.title)")
+                .accessibilityValue(valueLabel + (edited ? "" : ", neutral"))
+                .accessibilityHint(f.explanation + " Left: \(f.directions.negative). Right: \(f.directions.positive).")
+
+                adjustmentValueBadge(valueLabel, edited: edited, unavailable: unavailable)
+
+                adjustmentResetControl(label: "Reset \(category.rawValue) \(f.title)",
+                                       disabled: abs(value) < 0.001 || unavailable) {
+                    model.sliderEditing(true)
+                    model[keyPath: f.value] = 0
+                    model.sliderEditing(false)
+                }
+            }
+            .frame(height: FaceControlLayout.rowHeight)
+
+            HStack(alignment: .top, spacing: 0) {
+                Group {
+                    if model.busy != nil {
+                        HintText("Available when processing finishes")
+                    } else if model.faceCount == 0 {
+                        HintText("No face found in this photo")
+                    } else {
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(alignment: .top, spacing: Space.xs) {
+                                Text(f.directions.negative)
+                                Spacer(minLength: Space.xs)
+                                Text(f.directions.positive).multilineTextAlignment(.trailing)
+                            }
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                            if model.faceCount > 1 {
+                                Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
+                                    .font(.caption2).foregroundStyle(.secondary)
+                                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                PanelTextButton(title: "Reset all") { model.resetRetouch() }
+                    .disabled(!model.retouchMoved || model.busy != nil)
+                    .frame(width: FaceControlLayout.accessoryWidth, alignment: .trailing)
+                    .accessibilityHint("Returns every Retouch adjustment on this face to zero")
+            }
+            .frame(minHeight: FaceControlLayout.footerHeight)
+        }
     }
 
     /// Labeled swatches change only Remove's presentation; the model keeps its existing undo boundary.
@@ -1459,7 +1571,7 @@ extension Tool {
         switch self {
         case .enhance: return "Sharper detail"
         case .smooth: return "Soft, even skin"
-        case .retouch: return "Teeth, eyes, tone"
+        case .retouch: return "Skin, teeth, eyes"
         case .blur: return "Blur or remove"
         case .heal: return "Spots and people"
         case .face: return "Reshape features"
@@ -1477,6 +1589,81 @@ private enum FaceControlLayout {
     static let valueRadius: CGFloat = 10
     static let footerHeight: CGFloat = 28
     static let accessoryWidth: CGFloat = valueWidth + rowHeight + 2 * Space.s
+}
+
+/// Retouch's categories and their options. Each option is one of the selected face's colour changes.
+private enum RetouchArea: String, CaseIterable, Identifiable {
+    case skin = "Skin", teeth = "Teeth", eyes = "Eyes"
+    var id: String { rawValue }
+
+    var subtabs: [String] {
+        switch self {
+        case .skin: return ["Blemishes", "Wrinkles", "Under eyes", "Tone"]
+        case .teeth: return ["Whiten"]
+        case .eyes: return ["Brighten"]
+        }
+    }
+
+    func feature(_ sub: String) -> RetouchFeature? {
+        switch (self, sub) {
+        case (.skin, "Blemishes"): return .blemish
+        case (.skin, "Wrinkles"): return .wrinkles
+        case (.skin, "Under eyes"): return .underEyes
+        case (.skin, "Tone"): return .tone
+        case (.teeth, "Whiten"): return .teeth
+        case (.eyes, "Brighten"): return .brightEyes
+        default: return nil
+        }
+    }
+}
+
+/// Retouch's sliders, 0...1 each, on the selected face.
+private enum RetouchFeature {
+    case blemish, wrinkles, underEyes, tone, teeth, brightEyes
+
+    var value: ReferenceWritableKeyPath<EditorModel, Float> {
+        switch self {
+        case .blemish: return \.blemish
+        case .wrinkles: return \.wrinkles
+        case .underEyes: return \.underEyes
+        case .tone: return \.tone
+        case .teeth: return \.teeth
+        case .brightEyes: return \.brightEyes
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .blemish: return "Blemishes"
+        case .wrinkles: return "Wrinkles"
+        case .underEyes: return "Under eyes"
+        case .tone: return "Tone"
+        case .teeth: return "Whiten"
+        case .brightEyes: return "Brighten"
+        }
+    }
+
+    var directions: (negative: String, positive: String) {
+        switch self {
+        case .blemish: return ("Original", "Clearer")
+        case .wrinkles: return ("Original", "Smoother")
+        case .underEyes: return ("Original", "Brighter")
+        case .tone: return ("Original", "More even")
+        case .teeth: return ("Original", "Whiter")
+        case .brightEyes: return ("Original", "Brighter")
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .blemish: return "Finds small spots and redness on the skin and fills them with the skin around them. Moles and freckles stay."
+        case .wrinkles: return "Softens fine lines, such as forehead lines and crow's feet, while keeping the skin's texture."
+        case .underEyes: return "Lightens dark circles and lines under the eyes towards the colour of the cheeks."
+        case .tone: return "Evens out blotches and redness. Shading and texture stay."
+        case .teeth: return "Takes the yellow out of teeth and brightens them. Lips and gums stay."
+        case .brightEyes: return "Brightens the whites and irises and takes out redness."
+        }
+    }
 }
 
 /// The Face tab's main tabs and their subtabs. Subtabs without a FaceFeature are buttons only for now.

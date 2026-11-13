@@ -54,6 +54,9 @@ final class EditorModel: ObservableObject {
     @Published var teeth: Float = 0         // Retouch: whiten teeth, brighten eyes, even skin tone (the selected face's values)
     @Published var brightEyes: Float = 0
     @Published var tone: Float = 0
+    @Published var blemish: Float = 0       // Retouch › Skin: Blemishes, Wrinkles and Under eyes (SkinRepair)
+    @Published var wrinkles: Float = 0
+    @Published var underEyes: Float = 0
     @Published var blur: Float = 0          // Blur: background blur strength, 0...1
     @Published private(set) var findingPeople = false
     @Published var brush: Float = 0.025      // heal brush radius as a fraction of the image width
@@ -176,7 +179,7 @@ final class EditorModel: ObservableObject {
         v.size = size; v.width = width; v.headHeight = headHeight; v.perspective = perspective; v.positionX = positionX; v.positionY = positionY
         v.jaw = jaw; v.chin = chin; v.jawSize = jawSize; v.define = define; v.jawLength = jawLength; v.lips = lips; v.lipSize = lipSize; v.lipWidth = lipWidth;
         v.browThick = browThick; v.browLift = browLift; v.browShape = browShape; v.browTilt = browTilt; v.browRaise = browRaise; v.smile = smile; v.smirk = smirk; v.forehead = forehead
-        v.retouch = FaceRetouch(teeth: teeth, eyes: brightEyes, tone: tone)
+        v.retouch = retouchValues
         return v
     }
 
@@ -188,7 +191,28 @@ final class EditorModel: ObservableObject {
         size = v.size; width = v.width; headHeight = v.headHeight; perspective = v.perspective; positionX = v.positionX; positionY = v.positionY
         jaw = v.jaw; chin = v.chin; jawSize = v.jawSize; define = v.define; jawLength = v.jawLength; lips = v.lips; lipSize = v.lipSize; lipWidth = v.lipWidth;
         browThick = v.browThick; browLift = v.browLift; browShape = v.browShape; browTilt = v.browTilt; browRaise = v.browRaise; smile = v.smile; smirk = v.smirk; forehead = v.forehead
-        teeth = v.retouch.teeth; brightEyes = v.retouch.eyes; tone = v.retouch.tone
+        showRetouch(v.retouch)
+    }
+
+    /// The Retouch sliders as the selected face's values.
+    private var retouchValues: FaceRetouch {
+        FaceRetouch(teeth: teeth, eyes: brightEyes, tone: tone, blemish: blemish, wrinkles: wrinkles, underEyes: underEyes)
+    }
+
+    private func showRetouch(_ r: FaceRetouch) {
+        teeth = r.teeth; brightEyes = r.eyes; tone = r.tone
+        blemish = r.blemish; wrinkles = r.wrinkles; underEyes = r.underEyes
+    }
+
+    /// Whether any Retouch slider is moved on the selected face.
+    var retouchMoved: Bool { !retouchValues.isOff }
+
+    /// Puts every Retouch slider on the selected face back to zero (one undo step). Its Face values stay.
+    func resetRetouch() {
+        sliderEditing(true)
+        showRetouch(FaceRetouch())
+        sliderEditing(false)
+        renderPreview()
     }
 
     /// Starts the Face tab on the biggest face, with every face's sliders at zero.

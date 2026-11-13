@@ -53,7 +53,7 @@ The 2026-10-27 source review confirmed that `ContentView` still routes Spot to `
 | Heal → People, Brush, Erase | Compact actions; stable photo size across all Heal tabs | None; design spec `ca7c7dd` | Selected mockup only; spec pushed; no app UI changes |
 | Background → Remove | Labeled swatches | This change | Implemented; source checks passed; native validation pending |
 | Background → shared mask corrections | Compact rows; revised spacing and no footer text | None; design handoff in this change | Reviewed design only; app UI not implemented |
-| Retouch panel | Compact rows preferred | None | Mockup only; latest spacing revision awaits acceptance |
+| Retouch panel | Face-style stacked rails (Skin, Teeth, Eyes) and the focused one-way slider | Retouch skin commit | Implemented with the Blemishes, Wrinkles and Under eyes features; replaces the unaccepted Compact rows proposal, which could not hold six adjustments |
 
 The photo-editor picker, top bar, canvas controls, Smooth, Face, Warp and Spot presentation changes are in [ContentView.swift](C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-a/PhotoStudio/ContentView.swift). Crop, Rotate, and light/color styling are in [Adjustments.swift](C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-a/PhotoStudio/Adjustments.swift), with explicit photo-only opt-ins (`photoCropStyle`, `photoRotateStyle`, `photoColorStyle`) at the `AdjustPanel` call in `ContentView.swift`. Home was implemented separately in [HomeView.swift](C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-a/PhotoStudio/HomeView.swift), preserving the WelcomeView and AboutView definitions. The shared video panel keeps its original presentation. These presentation changes preserve effect rendering, per-face storage, canvas gestures, camera and video-editor behavior. Retouch still uses the original three `sliderRow` calls in app code.
 
@@ -426,7 +426,11 @@ The final mockup uses one 44 pt row for View / Brush / Erase and Reset Fixes, pl
 
 Private ignored preview: `design/mockups/yumiro-mask-correction-options-local.html`. It contains the supplied photo and must not be force-added to Git. Final browser checks confirmed the footer removal, tab gap and swatch alignment; earlier state/history checks are recorded in the handoff.
 
-## Retouch: preferred proposal, not implemented
+## Retouch: stacked rails, implemented
+
+Added 2026-11-13 with Blemishes, Wrinkles and Under eyes. Six adjustments no longer fit the Compact rows proposal below, so Retouch reuses the approved Face pattern without new styling: `FaceNavigationRail` and `faceNavigationButton` for a category rail (Skin, Teeth, Eyes) and an option rail (Skin: Blemishes, Wrinkles, Under eyes, Tone; Teeth: Whiten; Eyes: Brighten), then one row with `ValueSlider` (0...1, leading zero mark), `adjustmentValueBadge` and `adjustmentResetControl`, and a footer with endpoint words (Original / Clearer, Smoother, Brighter, More even, Whiter), the multi-face caption and Reset all (every Retouch value on the selected face, one undo step). Panel insets match Face (8 pt top). Values stay per face and undo per drag or reset as before. Native device validation is pending.
+
+## Retouch: earlier Compact rows proposal (superseded)
 
 The user prefers **Compact rows**, then requested two spacing corrections. The latest revision has been shown but has not received explicit final acceptance. Do not implement or push Retouch UI merely because Compact rows is the carousel's selected preview.
 

@@ -8,7 +8,11 @@ struct FaceRetouch: Equatable {
     var teeth: Float = 0   // whiter, less yellow teeth
     var eyes: Float = 0    // brighter, clearer eye whites and irises
     var tone: Float = 0    // more even skin colour: blotches and redness fade, texture and shading stay
-    var isOff: Bool { teeth <= 0.001 && eyes <= 0.001 && tone <= 0.001 }
+    var blemish: Float = 0     // spots filled with the clean skin around them (SkinRepair)
+    var wrinkles: Float = 0    // thin dark lines lifted to the skin around them
+    var underEyes: Float = 0   // the area under the eyes lifted towards the cheeks
+    var usesRepair: Bool { blemish > 0.001 || wrinkles > 0.001 || underEyes > 0.001 }
+    var isOff: Bool { teeth <= 0.001 && eyes <= 0.001 && tone <= 0.001 && !usesRepair }
 }
 
 /// Whiten teeth, Brighten eyes and Even skin tone, on the GPU. Runs after Smooth and before the Face warp, on the
@@ -43,7 +47,15 @@ final class Retouch {
             lw = max(1, Int(Double(img.width) * ls)); lh = max(1, Int(Double(img.height) * ls))
             low = skinAverages(img, faces: faces, retouch: retouch, width: lw, height: lh)
         }
-        return shared.run(img, masks: masks, maskWidth: mw, maskHeight: mh, low: low, lowWidth: lw, lowHeight: lh)
+        // Blemishes, Wrinkles and Under eyes: correction fields at the mask size, found once per photo (SkinRepair).
+        var corr: [Float] = [0, 0, 0, 0]
+        var cw = 1, ch = 1
+        if retouch.contains(where: \.usesRepair) {
+            let small = img.width == mw && img.height == mh ? img : img.scaled(toWidth: mw, height: mh)
+            if let c = SkinRepair.corrections(small, faces: faces, retouch: retouch) { corr = c; cw = mw; ch = mh }
+        }
+        return shared.run(img, masks: masks, maskWidth: mw, maskHeight: mh, low: low, lowWidth: lw, lowHeight: lh,
+                          corr: corr, corrWidth: cw, corrHeight: ch)
     }
 
     // MARK: Masks
@@ -170,7 +182,8 @@ final class Retouch {
     // MARK: GPU
 
     private func run(_ img: RGBAImage, masks: [UInt8], maskWidth mw: Int, maskHeight mh: Int,
-                     low: [Float], lowWidth lw: Int, lowHeight lh: Int) -> RGBAImage {
+                     low: [Float], lowWidth lw: Int, lowHeight lh: Int,
+                     corr: [Float], corrWidth cw: Int, corrHeight ch: Int) -> RGBAImage {
         func tex(_ fmt: MTLPixelFormat, _ w: Int, _ h: Int, write: Bool = false) -> MTLTexture {
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: fmt, width: w, height: h, mipmapped: false)
             d.usage = write ? [.shaderRead, .shaderWrite] : [.shaderRead]
@@ -183,6 +196,10 @@ final class Retouch {
         masks.withUnsafeBytes { msk.replace(region: MTLRegionMake2D(0, 0, mw, mh), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: mw * 4) }
         let lo = tex(.rgba32Float, lw, lh)
         low.withUnsafeBytes { lo.replace(region: MTLRegionMake2D(0, 0, lw, lh), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: lw * 16) }
+        // Half floats: iOS GPUs filter these (not 32-bit floats), so the field is smooth when upscaled to full size.
+        let co = tex(.rgba16Float, cw, ch)
+        let half = corr.map { Float16($0) }
+        half.withUnsafeBytes { co.replace(region: MTLRegionMake2D(0, 0, cw, ch), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: cw * 8) }
         let dst = tex(.rgba8Unorm, img.width, img.height, write: true)
         let cb = queue.makeCommandBuffer()!
         let enc = cb.makeComputeCommandEncoder()!
@@ -191,6 +208,7 @@ final class Retouch {
         enc.setTexture(msk, index: 1)
         enc.setTexture(lo, index: 2)
         enc.setTexture(dst, index: 3)
+        enc.setTexture(co, index: 4)
         let tw = pso.threadExecutionWidth, th = max(1, pso.maxTotalThreadsPerThreadgroup / tw)
         enc.dispatchThreads(MTLSize(width: img.width, height: img.height, depth: 1), threadsPerThreadgroup: MTLSize(width: tw, height: th, depth: 1))
         enc.endEncoding()
@@ -204,7 +222,8 @@ final class Retouch {
     /// Runs the kernel once on a tiny image, so its compile isn't on the first slider move.
     func warmUp() {
         let img = RGBAImage(width: 8, height: 8)
-        _ = run(img, masks: [UInt8](repeating: 0, count: 256), maskWidth: 8, maskHeight: 8, low: [0, 0, 0, 0], lowWidth: 1, lowHeight: 1)
+        _ = run(img, masks: [UInt8](repeating: 0, count: 256), maskWidth: 8, maskHeight: 8, low: [0, 0, 0, 0], lowWidth: 1, lowHeight: 1,
+                corr: [0, 0, 0, 0], corrWidth: 1, corrHeight: 1)
     }
 
     // Compiled on the device at first use, like ShaderSource.
@@ -217,6 +236,7 @@ kernel void retouch(texture2d<float, access::sample> src [[texture(0)]],
                     texture2d<float, access::sample> masks [[texture(1)]],
                     texture2d<float, access::sample> low [[texture(2)]],
                     texture2d<float, access::write> dst [[texture(3)]],
+                    texture2d<float, access::sample> corr [[texture(4)]],
                     uint2 gid [[thread_position_in_grid]])
 {
     uint w = dst.get_width(), h = dst.get_height();
@@ -225,11 +245,13 @@ kernel void retouch(texture2d<float, access::sample> src [[texture(0)]],
     float2 uv = (float2(gid) + 0.5) / float2(w, h);
     float4 c = src.read(gid);
     float4 m = masks.sample(sn, uv);
-    if (m.r < 0.004 && m.g < 0.004 && m.b < 0.004) { dst.write(float4(c.rgb, 1.0), gid); return; }
+    float3 fix = corr.sample(sn, uv).rgb;   // Blemishes, Wrinkles and Under eyes, already scaled by their sliders
+    if (m.r < 0.004 && m.g < 0.004 && m.b < 0.004 && all(abs(fix) < 0.0005)) { dst.write(float4(c.rgb, 1.0), gid); return; }
 
     float y = dot(c.rgb, float3(0.299, 0.587, 0.114));
     float cb = dot(c.rgb, float3(-0.168736, -0.331264, 0.5));
     float cr = dot(c.rgb, float3(0.5, -0.418688, -0.081312));
+    y += fix.r; cb += fix.g; cr += fix.b;
 
     // Even skin tone: colour goes most of the way to the skin's wide average, and blotch-sized patches of light and
     // dark are partly evened out. Fine texture (pores) and the face's shading are left.

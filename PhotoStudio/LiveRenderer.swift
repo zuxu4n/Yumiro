@@ -23,6 +23,7 @@ final class LiveRenderer {
     private var scratch: [MTLTexture] = []
     private var maskTex: MTLTexture?, retouchTex: MTLTexture?, lowTex: MTLTexture?
     private var opsBuffer: MTLBuffer?
+    private let noCorrection: MTLTexture   // a zero Retouch correction field (see SkinRepair)
 
     /// The masks are made this size on the long side, the skin colour averages this.
     static let maskSide = 480.0, lowSide = 192.0
@@ -36,6 +37,12 @@ final class LiveRenderer {
         let rlib = try! device.makeLibrary(source: Retouch.shader, options: nil)
         retouchPSO = try! device.makeComputePipelineState(function: rlib.makeFunction(name: "retouch")!)
         CVMetalTextureCacheCreate(nil, nil, device, nil, &cache)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: 1, height: 1, mipmapped: false)
+        d.usage = [.shaderRead]
+        d.storageMode = .shared
+        noCorrection = device.makeTexture(descriptor: d)!
+        let zero = [Float](repeating: 0, count: 4)
+        zero.withUnsafeBytes { noCorrection.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 16) }
     }
 
     /// What the CPU prepares for one frame from the tracked faces: masks, averages and warp handles.
@@ -109,6 +116,7 @@ final class LiveRenderer {
             let dst = target()
             enc.setComputePipelineState(retouchPSO)
             enc.setTexture(current, index: 0); enc.setTexture(m, index: 1); enc.setTexture(lo, index: 2); enc.setTexture(dst, index: 3)
+            enc.setTexture(noCorrection, index: 4)   // the camera doesn't run Blemishes, Wrinkles or Under eyes
             dispatch(enc, retouchPSO, w, h)
             current = dst
         }
