@@ -60,8 +60,10 @@ final class Retouch {
             if let c = SkinRepair.corrections(small, faces: faces, retouch: retouch) { corr = c; cw = mw; ch = mh }
         }
         let makeup = makeupMasks(faces: faces, retouch: retouch, width: mw, height: mh)
-        return shared.run(img, masks: masks, maskWidth: mw, maskHeight: mh, low: low, lowWidth: lw, lowHeight: lh,
-                          corr: corr, corrWidth: cw, corrHeight: ch, makeup: makeup)
+        let out = shared.run(img, masks: masks, maskWidth: mw, maskHeight: mh, low: low, lowWidth: lw, lowHeight: lh,
+                             corr: corr, corrWidth: cw, corrHeight: ch, makeup: makeup)
+        // Liner is drawn on its own, at this image's resolution, so it stays crisp at full size.
+        return retouch.contains(where: { $0.liner > 0.001 }) ? EyeLiner.apply(out, faces: faces, retouch: retouch) : out
     }
 
     // MARK: Masks
@@ -92,10 +94,10 @@ final class Retouch {
         return out
     }
 
-    /// Makeup masks at w x h (RGBA: lips, blush, brows, liner), each scaled by that face's slider; nil without makeup.
+    /// Makeup masks at w x h (RGBA: lips, blush, brows, unused; Liner is EyeLiner's), each scaled by that face's slider; nil without makeup.
     static func makeupMasks(faces: [FaceGeometry], retouch: [FaceRetouch], width w: Int, height h: Int) -> [UInt8]? {
-        guard retouch.contains(where: \.usesMakeup) else { return nil }
-        var lips = [UInt8](repeating: 0, count: w * h), blush = lips, brows = lips, liner = lips
+        guard retouch.contains(where: { $0.lips > 0.001 || $0.blush > 0.001 || $0.brows > 0.001 }) else { return nil }
+        var lips = [UInt8](repeating: 0, count: w * h), blush = lips, brows = lips
         for (i, f) in faces.enumerated() where i < retouch.count && retouch[i].usesMakeup {
             let r = retouch[i]
             let faceW = f.box.width * CGFloat(w)
@@ -136,57 +138,10 @@ final class Retouch {
                     : [f.leftBrow, f.rightBrow].filter { $0.count > 2 }.map { FaceAnalyzer.scaled($0, 1.15) }
                 maxInto(&brows, polygonMask(polys, w, h, feather: max(1, Int(faceW / 90))), r.brows)
             }
-            if r.liner > 0.001, mesh {
-                // Along the upper lid from the inner corner out, then a short wing up and out past the outer corner.
-                let lines = FaceAnalyzer.meshEyes.map { e -> [CGPoint] in
-                    let lid = ([e.inner] + e.upper.reversed() + [e.outer]).map { f.mesh[$0] }
-                    let o = f.mesh[e.outer], i = f.mesh[e.inner]
-                    let len = hypot(o.x - i.x, o.y - i.y)
-                    let out = CGPoint(x: (o.x - i.x) / len, y: (o.y - i.y) / len)
-                    var up = CGPoint(x: -out.y, y: out.x)   // across the eye, towards the brow
-                    if up.y > 0 { up = CGPoint(x: -up.x, y: -up.y) }
-                    let wing = CGPoint(x: o.x + out.x * len * 0.18 + up.x * len * 0.08, y: o.y + out.y * len * 0.18 + up.y * len * 0.08)
-                    return lid + [wing]
-                }
-                let eyeW = FaceAnalyzer.meshEyes.map { e in hypot(f.mesh[e.outer].x - f.mesh[e.inner].x, f.mesh[e.outer].y - f.mesh[e.inner].y) }.max() ?? 0.05
-                let lineW = max(1.5, eyeW * CGFloat(w) * 0.07)
-                maxInto(&liner, strokeMask(lines, w, h, width: lineW, feather: max(1, Int(lineW / 2))), r.liner)
-            }
         }
         var out = [UInt8](repeating: 0, count: w * h * 4)
         for p in 0..<(w * h) {
-            out[p * 4] = lips[p]; out[p * 4 + 1] = blush[p]; out[p * 4 + 2] = brows[p]; out[p * 4 + 3] = liner[p]
-        }
-        return out
-    }
-
-    /// Lines (normalised points) drawn `width` pixels wide with round ends, feathered.
-    private static func strokeMask(_ lines: [[CGPoint]], _ w: Int, _ h: Int, width: CGFloat, feather: Int) -> [UInt8] {
-        var bytes = [UInt8](repeating: 0, count: w * h)
-        bytes.withUnsafeMutableBytes { buf in
-            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
-            else { return }
-            ctx.translateBy(x: 0, y: CGFloat(h))
-            ctx.scaleBy(x: 1, y: -1)
-            ctx.setStrokeColor(gray: 1, alpha: 1)
-            ctx.setLineWidth(width)
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-            for line in lines where line.count > 1 {
-                ctx.beginPath()
-                ctx.addLines(between: line.map { CGPoint(x: $0.x * CGFloat(w), y: $0.y * CGFloat(h)) })
-                ctx.strokePath()
-            }
-        }
-        let k = UInt32(feather | 1)
-        var out = [UInt8](repeating: 0, count: w * h)
-        bytes.withUnsafeMutableBytes { sb in
-            out.withUnsafeMutableBytes { db in
-                var src = vImage_Buffer(data: sb.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
-                var dst = vImage_Buffer(data: db.baseAddress, height: vImagePixelCount(h), width: vImagePixelCount(w), rowBytes: w)
-                vImageTentConvolve_Planar8(&src, &dst, nil, 0, 0, k, k, 0, vImage_Flags(kvImageEdgeExtend))
-            }
+            out[p * 4] = lips[p]; out[p * 4 + 1] = blush[p]; out[p * 4 + 2] = brows[p]; out[p * 4 + 3] = 0
         }
         return out
     }
@@ -356,7 +311,7 @@ kernel void retouch(texture2d<float, access::sample> src [[texture(0)]],
     float4 c = src.read(gid);
     float4 m = masks.sample(sn, uv);
     float3 fix = corr.sample(sn, uv).rgb;   // Blemishes, Wrinkles and Under eyes, already scaled by their sliders
-    float4 mk = makeup.sample(sn, uv);      // lips, blush, brows, liner, already scaled by their sliders
+    float4 mk = makeup.sample(sn, uv);      // lips, blush, brows, already scaled by their sliders
     if (m.r < 0.004 && m.g < 0.004 && m.b < 0.004 && all(abs(fix) < 0.0005) && all(mk < 0.004)) { dst.write(float4(c.rgb, 1.0), gid); return; }
 
     float y = dot(c.rgb, float3(0.299, 0.587, 0.114));
@@ -416,13 +371,6 @@ kernel void retouch(texture2d<float, access::sample> src [[texture(0)]],
         y *= 1.0 - t * (0.18 + 0.2 * (1.0 - smoothstep(0.15, 0.5, y)));
         cr = mix(cr, min(cr, 0.03), t * 0.3);
     }
-    if (mk.a > 0.004) {   // liner: a soft near-black line
-        float t = mk.a;
-        y = mix(y, 0.07, t * 0.8);
-        cb = mix(cb, 0.0, t * 0.8);
-        cr = mix(cr, 0.005, t * 0.8);
-    }
-
     float3 rgb = float3(y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb);
     dst.write(float4(clamp(rgb, 0.0, 1.0), 1.0), gid);
 }

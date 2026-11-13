@@ -1826,7 +1826,7 @@ private enum RetouchFeature {
         case .lips: return "Adds a rose tint to the lips. Their shading and texture show through; teeth stay."
         case .blush: return "Adds a soft pink to the apples of the cheeks."
         case .brows: return "Deepens and fills in the eyebrows."
-        case .liner: return "Draws a soft dark line along each upper lash line with a short wing. Needs the face mapped closely."
+        case .liner: return "Draws a fine dark line along each upper lash line, thickest at the outer corner, with a short wing. Not drawn on closed eyes or over glasses."
         case .hair: return "Colours the hair with the picked shade, keeping its own highlights and strands. Works best on one person."
         }
     }
