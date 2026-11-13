@@ -799,6 +799,7 @@ struct ContentView: View {
         .onChange(of: model.tone) { _, _ in model.renderPreview() }
         .onChange(of: model.blemish) { _, _ in model.renderPreview() }
         .onChange(of: model.makeupLips) { _, _ in model.renderPreview() }
+        .onChange(of: model.hairAmount) { _, _ in model.renderPreview() }
         .onChange(of: model.makeupBlush) { _, _ in model.renderPreview() }
         .onChange(of: model.makeupBrows) { _, _ in model.renderPreview() }
         .onChange(of: model.makeupLiner) { _, _ in model.renderPreview() }
@@ -1314,7 +1315,7 @@ struct ContentView: View {
 
     /// Retouch reuses Face's stacked rails and focused slider: a category, its options, one slider.
     private var retouchPanel: some View {
-        let sub = retouchSubtabs[retouchArea] ?? retouchArea.subtabs[0]
+        let sub = retouchArea == .hair ? model.hairShade.rawValue : retouchSubtabs[retouchArea] ?? retouchArea.subtabs[0]
         return VStack(alignment: .leading, spacing: 0) {
             ScrollViewReader { proxy in
                 FaceNavigationRail {
@@ -1337,6 +1338,7 @@ struct ContentView: View {
                         ForEach(retouchArea.subtabs, id: \.self) { option in
                             faceNavigationButton(option, selected: option == sub, edited: retouchChanged(retouchArea, option), category: false) {
                                 retouchSubtabs[retouchArea] = option
+                                if retouchArea == .hair, let shade = HairShade(rawValue: option) { model.setHairShade(shade) }
                             }
                             .id(option)
                         }
@@ -1351,17 +1353,19 @@ struct ContentView: View {
                 focusedRetouchControls(f, category: retouchArea)
             }
         }
+        .onChange(of: retouchArea) { _, a in if a == .hair { model.findHair() } }
     }
 
     private func retouchChanged(_ a: RetouchArea, _ sub: String? = nil) -> Bool {
-        (sub.map { [$0] } ?? a.subtabs).contains { o in a.feature(o).map { abs(model[keyPath: $0.value]) > 0.001 } ?? false }
+        if a == .hair { return model.hairAmount > 0.001 && (sub == nil || sub == model.hairShade.rawValue) }
+        return (sub.map { [$0] } ?? a.subtabs).contains { o in a.feature(o).map { abs(model[keyPath: $0.value]) > 0.001 } ?? false }
     }
 
     /// The same row as Face's one-way sliders (Smile, Define): slider, value badge and reset, then the footer.
     private func focusedRetouchControls(_ f: RetouchFeature, category: RetouchArea) -> some View {
         let value = model[keyPath: f.value]
         let edited = abs(value) > 0.001
-        let unavailable = model.busy != nil || model.faceCount == 0
+        let unavailable = model.busy != nil || (f == .hair ? model.hairFound == false : model.faceCount == 0)
         let valueLabel = String(Int((value * 100).rounded()))
         let binding = Binding(get: { model[keyPath: f.value] }, set: { model[keyPath: f.value] = $0 })
 
@@ -1396,7 +1400,11 @@ struct ContentView: View {
                 Group {
                     if model.busy != nil {
                         HintText("Available when processing finishes")
-                    } else if model.faceCount == 0 {
+                    } else if f == .hair && model.findingHair {
+                        HintText("Finding the hair…")
+                    } else if f == .hair && model.hairFound == false {
+                        HintText("No hair found in this photo")
+                    } else if f != .hair && model.faceCount == 0 {
                         HintText("No face found in this photo")
                     } else {
                         VStack(alignment: .leading, spacing: 0) {
@@ -1407,7 +1415,7 @@ struct ContentView: View {
                             }
                             .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityHidden(true)
-                            if model.faceCount > 1 {
+                            if model.faceCount > 1 && f != .hair {
                                 Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
                                     .font(.caption2).foregroundStyle(.secondary)
                                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -1420,7 +1428,7 @@ struct ContentView: View {
                 PanelTextButton(title: "Reset all") { model.resetRetouch() }
                     .disabled(!model.retouchMoved || model.busy != nil)
                     .frame(width: FaceControlLayout.accessoryWidth, alignment: .trailing)
-                    .accessibilityHint("Returns every Retouch adjustment on this face to zero")
+                    .accessibilityHint("Returns every Retouch adjustment on this face, and the hair colour, to zero")
             }
             .frame(minHeight: FaceControlLayout.footerHeight)
         }
@@ -1724,7 +1732,7 @@ private enum BodyOption: String, CaseIterable, Identifiable {
 
 /// Retouch's categories and their options. Each option is one of the selected face's colour changes.
 private enum RetouchArea: String, CaseIterable, Identifiable {
-    case skin = "Skin", teeth = "Teeth", eyes = "Eyes", makeup = "Makeup"
+    case skin = "Skin", teeth = "Teeth", eyes = "Eyes", makeup = "Makeup", hair = "Hair"
     var id: String { rawValue }
 
     var subtabs: [String] {
@@ -1733,6 +1741,7 @@ private enum RetouchArea: String, CaseIterable, Identifiable {
         case .teeth: return ["Whiten"]
         case .eyes: return ["Brighten"]
         case .makeup: return ["Lips", "Blush", "Brows", "Liner"]
+        case .hair: return HairShade.allCases.map(\.rawValue)
         }
     }
 
@@ -1748,6 +1757,7 @@ private enum RetouchArea: String, CaseIterable, Identifiable {
         case (.makeup, "Blush"): return .blush
         case (.makeup, "Brows"): return .brows
         case (.makeup, "Liner"): return .liner
+        case (.hair, _): return .hair
         default: return nil
         }
     }
@@ -1755,7 +1765,7 @@ private enum RetouchArea: String, CaseIterable, Identifiable {
 
 /// Retouch's sliders, 0...1 each, on the selected face.
 private enum RetouchFeature {
-    case blemish, wrinkles, underEyes, tone, teeth, brightEyes, lips, blush, brows, liner
+    case blemish, wrinkles, underEyes, tone, teeth, brightEyes, lips, blush, brows, liner, hair
 
     var value: ReferenceWritableKeyPath<EditorModel, Float> {
         switch self {
@@ -1769,6 +1779,7 @@ private enum RetouchFeature {
         case .blush: return \.makeupBlush
         case .brows: return \.makeupBrows
         case .liner: return \.makeupLiner
+        case .hair: return \.hairAmount
         }
     }
 
@@ -1784,6 +1795,7 @@ private enum RetouchFeature {
         case .blush: return "Blush"
         case .brows: return "Brows"
         case .liner: return "Liner"
+        case .hair: return "Colour"
         }
     }
 
@@ -1799,6 +1811,7 @@ private enum RetouchFeature {
         case .blush: return ("None", "Rosy")
         case .brows: return ("Original", "Fuller")
         case .liner: return ("None", "Defined")
+        case .hair: return ("Original", "Full colour")
         }
     }
 
@@ -1814,6 +1827,7 @@ private enum RetouchFeature {
         case .blush: return "Adds a soft pink to the apples of the cheeks."
         case .brows: return "Deepens and fills in the eyebrows."
         case .liner: return "Draws a soft dark line along each upper lash line with a short wing. Needs the face mapped closely."
+        case .hair: return "Colours the hair with the picked shade, keeping its own highlights and strands. Works best on one person."
         }
     }
 }

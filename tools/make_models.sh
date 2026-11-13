@@ -1,5 +1,5 @@
 #!/bin/sh
-# Downloads the three open models, converts them to Core ML and puts them in PhotoStudio/Models.
+# Downloads the four open models, converts them to Core ML and puts them in PhotoStudio/Models.
 #   python3 -m venv .venv && .venv/bin/pip install -r tools/models/requirements.txt
 #   PYTHON=.venv/bin/python tools/make_models.sh [sample.jpg]
 # Every download is checked against a SHA-256. With a sample photo, each converted model is compared with the
@@ -25,6 +25,9 @@ fetch https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-
 # MediaPipe Face Landmarker float16/1 (Apache-2.0); only its Face Mesh V2 landmark model is used
 fetch https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task \
     face_landmarker.task 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+# MediaPipe hair segmenter float32 (Apache-2.0; model card: "Licensed under Apache License, Version 2.0")
+fetch https://storage.googleapis.com/mediapipe-models/image_segmenter/hair_segmenter/float32/latest/hair_segmenter.tflite \
+    hair_segmenter.tflite 2628cf3ce5f695f604cbea2841e00befcaa3624bf80caf3664bef2656d59bf84
 # LaMa big-lama (Apache-2.0): weights, plus LaMa's network code at a pinned commit
 fetch https://huggingface.co/smartywu/big-lama/resolve/main/big-lama.zip \
     big-lama.zip f1b358ca24093b93a106183b98a3dea6e8ed09f3b43ea7251eb2c81e7b4575f6
@@ -39,9 +42,10 @@ rm -rf "$cache/facemesh" "$cache/big-lama"
 unzip -oq "$cache/face_landmarker.task" face_landmarks_detector.tflite -d "$cache/facemesh"
 unzip -oq "$cache/big-lama.zip" -d "$cache"
 
-rm -rf "$out/RealESRGANGeneralX4.mlpackage" "$out/FaceMesh.mlpackage" "$out/LamaInpaint.mlpackage" "$cache/lama_parts"
+rm -rf "$out/RealESRGANGeneralX4.mlpackage" "$out/FaceMesh.mlpackage" "$out/LamaInpaint.mlpackage" "$out/HairSegmenter.mlpackage" "$cache/lama_parts"
 "$py" "$here/tools/models/esrgan.py" "$cache/realesr-general-x4v3.pth" "$out/RealESRGANGeneralX4.mlpackage" $sample
 "$py" "$here/tools/models/facemesh.py" "$cache/facemesh/face_landmarks_detector.tflite" "$out/FaceMesh.mlpackage"
+"$py" "$here/tools/models/hair.py" "$cache/hair_segmenter.tflite" "$out/HairSegmenter.mlpackage"
 "$py" "$here/tools/models/lama.py" "$cache/big-lama/models/best.ckpt" "$cache/lama_src" "$cache/lama_parts" \
     "$out/LamaInpaint.mlpackage" $sample
 echo "models are in $out"
