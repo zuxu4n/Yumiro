@@ -24,6 +24,7 @@ final class LiveRenderer {
     private var maskTex: MTLTexture?, retouchTex: MTLTexture?, lowTex: MTLTexture?
     private var opsBuffer: MTLBuffer?
     private let noCorrection: MTLTexture   // a zero Retouch correction field (see SkinRepair)
+    private let noMakeup: MTLTexture       // and no makeup
 
     /// The masks are made this size on the long side, the skin colour averages this.
     static let maskSide = 480.0, lowSide = 192.0
@@ -40,9 +41,17 @@ final class LiveRenderer {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: 1, height: 1, mipmapped: false)
         d.usage = [.shaderRead]
         d.storageMode = .shared
-        noCorrection = device.makeTexture(descriptor: d)!
+        let corr = device.makeTexture(descriptor: d)!
         let zero = [Float](repeating: 0, count: 4)
-        zero.withUnsafeBytes { noCorrection.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 16) }
+        zero.withUnsafeBytes { corr.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 16) }
+        noCorrection = corr
+        let d8 = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
+        d8.usage = [.shaderRead]
+        d8.storageMode = .shared
+        let mk = device.makeTexture(descriptor: d8)!
+        let none: [UInt8] = [0, 0, 0, 0]
+        none.withUnsafeBytes { mk.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 4) }
+        noMakeup = mk
     }
 
     /// What the CPU prepares for one frame from the tracked faces: masks, averages and warp handles.
@@ -117,6 +126,7 @@ final class LiveRenderer {
             enc.setComputePipelineState(retouchPSO)
             enc.setTexture(current, index: 0); enc.setTexture(m, index: 1); enc.setTexture(lo, index: 2); enc.setTexture(dst, index: 3)
             enc.setTexture(noCorrection, index: 4)   // the camera doesn't run Blemishes, Wrinkles or Under eyes
+            enc.setTexture(noMakeup, index: 5)       // or Makeup
             dispatch(enc, retouchPSO, w, h)
             current = dst
         }

@@ -798,6 +798,10 @@ struct ContentView: View {
         .onChange(of: model.brightEyes) { _, _ in model.renderPreview() }
         .onChange(of: model.tone) { _, _ in model.renderPreview() }
         .onChange(of: model.blemish) { _, _ in model.renderPreview() }
+        .onChange(of: model.makeupLips) { _, _ in model.renderPreview() }
+        .onChange(of: model.makeupBlush) { _, _ in model.renderPreview() }
+        .onChange(of: model.makeupBrows) { _, _ in model.renderPreview() }
+        .onChange(of: model.makeupLiner) { _, _ in model.renderPreview() }
         .onChange(of: model.bodyWaist) { _, _ in model.renderPreview() }
         .onChange(of: model.bodyLegs) { _, _ in model.renderPreview() }
         .onChange(of: model.bodyTaller) { _, _ in model.renderPreview() }
@@ -1720,7 +1724,7 @@ private enum BodyOption: String, CaseIterable, Identifiable {
 
 /// Retouch's categories and their options. Each option is one of the selected face's colour changes.
 private enum RetouchArea: String, CaseIterable, Identifiable {
-    case skin = "Skin", teeth = "Teeth", eyes = "Eyes"
+    case skin = "Skin", teeth = "Teeth", eyes = "Eyes", makeup = "Makeup"
     var id: String { rawValue }
 
     var subtabs: [String] {
@@ -1728,6 +1732,7 @@ private enum RetouchArea: String, CaseIterable, Identifiable {
         case .skin: return ["Blemishes", "Wrinkles", "Under eyes", "Tone"]
         case .teeth: return ["Whiten"]
         case .eyes: return ["Brighten"]
+        case .makeup: return ["Lips", "Blush", "Brows", "Liner"]
         }
     }
 
@@ -1739,6 +1744,10 @@ private enum RetouchArea: String, CaseIterable, Identifiable {
         case (.skin, "Tone"): return .tone
         case (.teeth, "Whiten"): return .teeth
         case (.eyes, "Brighten"): return .brightEyes
+        case (.makeup, "Lips"): return .lips
+        case (.makeup, "Blush"): return .blush
+        case (.makeup, "Brows"): return .brows
+        case (.makeup, "Liner"): return .liner
         default: return nil
         }
     }
@@ -1746,7 +1755,7 @@ private enum RetouchArea: String, CaseIterable, Identifiable {
 
 /// Retouch's sliders, 0...1 each, on the selected face.
 private enum RetouchFeature {
-    case blemish, wrinkles, underEyes, tone, teeth, brightEyes
+    case blemish, wrinkles, underEyes, tone, teeth, brightEyes, lips, blush, brows, liner
 
     var value: ReferenceWritableKeyPath<EditorModel, Float> {
         switch self {
@@ -1756,6 +1765,10 @@ private enum RetouchFeature {
         case .tone: return \.tone
         case .teeth: return \.teeth
         case .brightEyes: return \.brightEyes
+        case .lips: return \.makeupLips
+        case .blush: return \.makeupBlush
+        case .brows: return \.makeupBrows
+        case .liner: return \.makeupLiner
         }
     }
 
@@ -1767,6 +1780,10 @@ private enum RetouchFeature {
         case .tone: return "Tone"
         case .teeth: return "Whiten"
         case .brightEyes: return "Brighten"
+        case .lips: return "Lips"
+        case .blush: return "Blush"
+        case .brows: return "Brows"
+        case .liner: return "Liner"
         }
     }
 
@@ -1778,6 +1795,10 @@ private enum RetouchFeature {
         case .tone: return ("Original", "More even")
         case .teeth: return ("Original", "Whiter")
         case .brightEyes: return ("Original", "Brighter")
+        case .lips: return ("None", "Rose")
+        case .blush: return ("None", "Rosy")
+        case .brows: return ("Original", "Fuller")
+        case .liner: return ("None", "Defined")
         }
     }
 
@@ -1789,6 +1810,10 @@ private enum RetouchFeature {
         case .tone: return "Evens out blotches and redness. Shading and texture stay."
         case .teeth: return "Takes the yellow out of teeth and brightens them. Lips and gums stay."
         case .brightEyes: return "Brightens the whites and irises and takes out redness."
+        case .lips: return "Adds a rose tint to the lips. Their shading and texture show through; teeth stay."
+        case .blush: return "Adds a soft pink to the apples of the cheeks."
+        case .brows: return "Deepens and fills in the eyebrows."
+        case .liner: return "Draws a soft dark line along each upper lash line with a short wing. Needs the face mapped closely."
         }
     }
 }

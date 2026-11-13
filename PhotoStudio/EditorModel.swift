@@ -58,6 +58,10 @@ final class EditorModel: ObservableObject {
     @Published var blemish: Float = 0       // Retouch › Skin: Blemishes, Wrinkles and Under eyes (SkinRepair)
     @Published var wrinkles: Float = 0
     @Published var underEyes: Float = 0
+    @Published var makeupLips: Float = 0    // Retouch › Makeup
+    @Published var makeupBlush: Float = 0
+    @Published var makeupBrows: Float = 0
+    @Published var makeupLiner: Float = 0
     @Published var bodyWaist: Float = 0     // Body: waist and legs -1...1, taller 0...1, on every person found
     @Published var bodyLegs: Float = 0
     @Published var bodyTaller: Float = 0
@@ -203,12 +207,14 @@ final class EditorModel: ObservableObject {
 
     /// The Retouch sliders as the selected face's values.
     private var retouchValues: FaceRetouch {
-        FaceRetouch(teeth: teeth, eyes: brightEyes, tone: tone, blemish: blemish, wrinkles: wrinkles, underEyes: underEyes)
+        FaceRetouch(teeth: teeth, eyes: brightEyes, tone: tone, blemish: blemish, wrinkles: wrinkles, underEyes: underEyes,
+                    lips: makeupLips, blush: makeupBlush, brows: makeupBrows, liner: makeupLiner)
     }
 
     private func showRetouch(_ r: FaceRetouch) {
         teeth = r.teeth; brightEyes = r.eyes; tone = r.tone
         blemish = r.blemish; wrinkles = r.wrinkles; underEyes = r.underEyes
+        makeupLips = r.lips; makeupBlush = r.blush; makeupBrows = r.brows; makeupLiner = r.liner
     }
 
     /// Whether any Retouch slider is moved on the selected face.
