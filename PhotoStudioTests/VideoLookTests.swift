@@ -5,31 +5,32 @@ import XCTest
 final class VideoLookTests: XCTestCase {
     func testExportSettingsAreIndependentOfPreviewAndComparison() {
         let preview = LookBox()
-        preview.look.smooth = 0.65
-        preview.look.shape.eyes = 0.25
+        preview.looks.smooth = 0.65
+        preview.looks[1].eyes = 0.25
         preview.adjust.crop = .square
         preview.adjust.turns = 1
         preview.comparing = true
 
         preview.autoTone = AutoTone(gamma: 0.8)
 
-        let export = LookBox(look: preview.look, adjust: preview.adjust, autoTone: preview.autoTone)
-        let expectedLook = preview.look
+        let export = LookBox(looks: preview.looks, roster: preview.roster, adjust: preview.adjust, autoTone: preview.autoTone)
+        let expectedLooks = preview.looks
         let expectedAdjust = preview.adjust
-        preview.look = LiveLook()
+        preview.looks = VideoLooks()
         preview.adjust = Adjustments()
         preview.autoTone = nil
         preview.comparing = false
 
         XCTAssertFalse(export.comparing, "Hold to compare must never remove effects from an export.")
-        XCTAssertEqual(export.look, expectedLook)
+        XCTAssertEqual(export.looks, expectedLooks)
         XCTAssertEqual(export.adjust, expectedAdjust)
         XCTAssertEqual(export.autoTone, AutoTone(gamma: 0.8), "The saved video needs the Auto that was previewed.")
     }
 
     func testFaceLinesFollowTheFrameOnScreenAndStayOutOfExports() {
         func lines(_ t: Double, _ x: CGFloat) -> FaceLines {
-            FaceLines(time: t, size: CGSize(width: 720, height: 1280), curves: [[CGPoint(x: x, y: 0.4), CGPoint(x: x, y: 0.6)]])
+            FaceLines(time: t, size: CGSize(width: 720, height: 1280), faces: [
+                FaceLines.Face(id: 0, box: CGRect(x: x, y: 0.4, width: 0.2, height: 0.2), curves: [[CGPoint(x: x, y: 0.4), CGPoint(x: x, y: 0.6)]])])
         }
         let box = LookBox()
         box.record(lines(0, 0.1))
@@ -45,7 +46,7 @@ final class VideoLookTests: XCTestCase {
 
         box.guideView = nil
         XCTAssertNil(box.lines(at: 1.05))
-        XCTAssertNil(LookBox(look: box.look, adjust: box.adjust).guideView)
+        XCTAssertNil(LookBox(looks: box.looks, adjust: box.adjust).guideView)
     }
 
     /// The photo and video editors share the Face panel but keep the values in different places.

@@ -48,6 +48,8 @@ struct Adjustments: Equatable {
     var colorOff: Bool { auto <= 0.001 && lookAmount <= 0.001 && abs(brightness) <= 0.001 && abs(contrast) <= 0.001 && abs(saturation) <= 0.001 && abs(warmth) <= 0.001 }
     var geometryOff: Bool { turns % 4 == 0 && !flipped && !flippedV && abs(straighten) <= 0.001 }
     var shapeOff: Bool { crop == .original && geometryOff }
+    /// Left and right are swapped, however it's turned.
+    var mirrored: Bool { flipped != flippedV }
     var isOff: Bool { colorOff && shapeOff }
 
     /// The size an image of `size` comes out at after the turn and crop (straightening keeps the size).

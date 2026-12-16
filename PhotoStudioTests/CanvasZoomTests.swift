@@ -57,6 +57,10 @@ final class CanvasZoomTests: XCTestCase {
         XCTAssertEqual(z.pan.width, 137.5, accuracy: 0.01)
         XCTAssertEqual(z.pan.height, -300, accuracy: 0.01)
         z.endDrag()
+        // The canvas's left edge is now at the picture's left edge, and its middle a quarter of the way up from the bottom.
+        let at = z.place(CGPoint(x: 0, y: 300), view: view, picture: picture)
+        XCTAssertEqual(at.x, 0, accuracy: 0.001)
+        XCTAssertEqual(at.y, 0.75, accuracy: 0.001)
         z.fit()
         XCTAssertFalse(z.zoomed)
         XCTAssertEqual(z.pan, .zero)

@@ -24,7 +24,11 @@ struct PickedMovie: Transferable, Identifiable {
 struct VideoEditView: View {
     let movie: PickedMovie
     var close: () -> Void
-    @State private var look = LiveLook()   // every effect starts at none, as on the camera
+    @State private var looks = VideoLooks()   // every effect starts at none, as on the camera
+    @State private var selected = 0           // the person whose sliders show, in the box's roster
+    @State private var picked: Int?           // the one the user chose, who gets the sliders back when they return
+    @State private var onScreen: [Int] = []   // the people in the picture now, biggest face first
+    @State private var selectedGone: Date?    // when the selected person left the picture
     @State private var area: FaceArea = .face              // the Face part shown, and the option picked in each
     @State private var subtabs: [FaceArea: String] = [:]
     @State private var retouch: VideoRetouch = .smooth     // the Retouch slider shown
@@ -50,6 +54,7 @@ struct VideoEditView: View {
     @State private var canvasZoom = CanvasZoom()
     @State private var touch: VideoTouch?           // what the finger on the video is doing
     @State private var holdTask: Task<Void, Never>?
+    @State private var tap: (place: CGPoint, at: Date)?   // a touch that may turn out to be a tap
     @GestureState private var touching = false
     @State private var videoArea = CGSize.zero
     @State private var controlsHeight: CGFloat = 236
@@ -70,7 +75,7 @@ struct VideoEditView: View {
                 .contentShape(Rectangle())
                 .simultaneousGesture(DragGesture(minimumDistance: 0)
                     .updating($touching) { _, on, _ in on = true }
-                    .onChanged { touchMoved($0.translation) }
+                    .onChanged { touchMoved($0.translation, from: $0.startLocation) }
                     .onEnded { _ in touchEnded() })
                 .gesture(PinchRecognizer { state, centre, scale in twoFingerEvent(0, state, centre, scale) })
                 .gesture(TwoFingerPanRecognizer { state, centre, _ in twoFingerEvent(1, state, centre, nil) })
@@ -82,7 +87,7 @@ struct VideoEditView: View {
                 }
                 .overlay {
                     if panel != .adjust {
-                        VideoFaceGuides(player: player, box: box, zoom: canvasZoom.zoom, pan: canvasZoom.pan)
+                        VideoFaceGuides(player: player, box: box, selected: selected, zoom: canvasZoom.zoom, pan: canvasZoom.pan)
                             .opacity(sliding || comparing ? 0.3 : 1)   // dim, don't hide, while adjusting, as on photos
                             .animation(.easeInOut(duration: sliding ? 0.15 : 0.35), value: sliding || comparing)
                             .allowsHitTesting(false)
@@ -151,6 +156,9 @@ struct VideoEditView: View {
         .animation(.default, value: saving != nil)
         .sensoryFeedback(.success, trigger: message) { _, new in new == "Saved to Photos" }
         .task { await load() }
+        .task {
+            while !Task.isCancelled { followFaces(); try? await Task.sleep(for: .milliseconds(100)) }
+        }
         .onDisappear {
             compositionTask?.cancel()
             stripTask?.cancel()
@@ -159,7 +167,7 @@ struct VideoEditView: View {
             if let loop { NotificationCenter.default.removeObserver(loop) }
             try? FileManager.default.removeItem(at: movie.url)   // our own temporary copy
         }
-        .onChange(of: look) { _, new in box.look = new; refresh() }
+        .onChange(of: looks) { _, new in box.looks = new; refresh() }
         .onChange(of: panel) { sliding = false; updateGuides() }
         .onChange(of: strip.triedOnce) {
             // Auto looks at the whole video, through the strip's frames, before it first plays.
@@ -239,8 +247,10 @@ struct VideoEditView: View {
 
     /// One finger: holding still compares, and dragging a zoomed video moves it. It waits a moment before comparing, as
     /// it may be the first finger of a pinch.
-    private func touchMoved(_ moved: CGSize) {
+    private func touchMoved(_ moved: CGSize, from start: CGPoint) {
         if canvasZoom.pinching { touch = .moving }   // what's left of a pinch only moves the video
+        if touch == nil { tap = (start, Date()) }
+        if touch == .moving || hypot(moved.width, moved.height) > 10 { tap = nil }
         switch touch {
         case nil:
             touch = .waiting
@@ -259,6 +269,49 @@ struct VideoEditView: View {
         touch = nil
         canvasZoom.endDrag()
         compare(false)
+        if let tap, Date().timeIntervalSince(tap.at) < 0.35 { pickFace(at: tap.place) }
+        tap = nil
+    }
+
+    // MARK: Whose sliders show
+
+    /// A tap on a face gives it the sliders, as on photos.
+    private func pickFace(at place: CGPoint) {
+        guard panel != .adjust, videoArea.width > 0, let lines = box.lines(at: player.currentTime().seconds),
+              let face = lines.face(at: canvasZoom.place(place, view: videoArea, picture: lines.size)) else { return }
+        picked = face
+        selected = face
+        selectedGone = nil
+    }
+
+    /// The sliders belong to someone in the picture: the person picked, or else the biggest face. They stay put while
+    /// that person is gone for a moment, and while a slider or the video is being touched.
+    private func followFaces() {
+        guard !sliding, touch == nil, let lines = box.lines(at: player.currentTime().seconds) else { return }
+        let people = lines.faces.map(\.id)
+        if people != onScreen { onScreen = people }
+        if let picked, people.contains(picked) {
+            if selected != picked { selected = picked }
+            selectedGone = nil
+        } else if people.isEmpty || people.contains(selected) {
+            selectedGone = nil
+        } else if player.rate == 0 || Date().timeIntervalSince(selectedGone ?? .now) > 0.7 {
+            selected = people[0]
+            selectedGone = nil
+        } else if selectedGone == nil {
+            selectedGone = .now
+        }
+    }
+
+    /// Which of several faces the sliders change, in the photo editor's words.
+    private var whichFace: String? {
+        guard onScreen.count > 1, let i = onScreen.sorted().firstIndex(of: selected) else { return nil }
+        return "Face \(i + 1) of \(onScreen.count) · tap another face to switch"
+    }
+
+    /// One of the selected person's values. Moving its slider makes them the one picked.
+    private func value(_ key: WritableKeyPath<FaceShape, Float>) -> Binding<Float> {
+        Binding(get: { looks[selected][keyPath: key] }, set: { looks[selected][keyPath: key] = $0; picked = selected })
     }
 
     private func twoFingerEvent(_ kind: Int, _ state: UIGestureRecognizer.State, _ centre: CGPoint, _ scale: CGFloat?) {
@@ -268,6 +321,7 @@ struct VideoEditView: View {
         } else if canvasZoom.pinching {
             holdTask?.cancel()
             if touch != nil { touch = .moving }
+            tap = nil
             compare(false)
         }
     }
@@ -291,9 +345,8 @@ struct VideoEditView: View {
             switch panel {
             case .face:
                 FacePanel(area: $area, subtabs: $subtabs,
-                          value: { f in Binding(get: { look.shape[keyPath: f.shape] }, set: { look.shape[keyPath: f.shape] = $0 }) },
-                          edited: { abs(look.shape[keyPath: $0.shape]) > 0.001 },
-                          canResetAll: !look.shape.isOff, resetAll: resetFace, editing: { sliding = $0 })
+                          value: { value($0.shape) }, edited: { abs(looks[selected][keyPath: $0.shape]) > 0.001 },
+                          whichFace: whichFace, canResetAll: !looks[selected].isOff, resetAll: resetFace, editing: { sliding = $0 })
             case .retouch: retouchPanel
             case .adjust: AdjustPanel(adjust: $adjust, tool: $adjustTool, freeCrop: false)
             }
@@ -312,7 +365,7 @@ struct VideoEditView: View {
                 FaceNavigationRail {
                     HStack(spacing: Space.xs) {
                         ForEach(VideoRetouch.allCases) { r in
-                            FaceNavigationButton(title: r.rawValue, selected: r == retouch, edited: look[keyPath: r.value] > 0.001, category: true) {
+                            FaceNavigationButton(title: r.rawValue, selected: r == retouch, edited: retouchValue(r).wrappedValue > 0.001, category: true) {
                                 retouch = r
                             }
                             .id(r)
@@ -325,28 +378,37 @@ struct VideoEditView: View {
             .sensoryFeedback(.selection, trigger: retouch)
             VStack(alignment: .leading, spacing: Space.xs) {
                 FocusedSlider(name: retouch.rawValue, resetLabel: "Reset \(retouch.rawValue)", hint: "Left: Original. Right: \(retouch.full).",
-                              value: Binding(get: { look[keyPath: retouch.value] }, set: { look[keyPath: retouch.value] = $0 }),
+                              value: retouchValue(retouch),
                               range: 0...1, editing: { sliding = $0 })
-                PanelFooter(canResetAll: VideoRetouch.allCases.contains { look[keyPath: $0.value] > 0.001 }, resetAll: resetRetouch) {
-                    EndpointWords(("Original", retouch.full))
+                PanelFooter(canResetAll: VideoRetouch.allCases.contains { retouchValue($0).wrappedValue > 0.001 }, resetAll: resetRetouch) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        EndpointWords(("Original", retouch.full))
+                        if let whichFace {
+                            Text(retouch.value == nil ? "Smooths every face" : whichFace)
+                                .font(.caption2).foregroundStyle(Color.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
         }
     }
 
-    /// Every Face slider back to the middle; Retouch stays, as in the photo editor.
+    private func retouchValue(_ r: VideoRetouch) -> Binding<Float> { r.value.map { value($0) } ?? $looks.smooth }
+
+    /// The selected face's Face sliders back to the middle; Retouch stays, as in the photo editor.
     private func resetFace() {
         var shape = FaceShape()
-        shape.retouch = look.shape.retouch
-        look.shape = shape
+        shape.retouch = looks[selected].retouch
+        looks[selected] = shape
     }
 
     private func resetRetouch() {
-        for r in VideoRetouch.allCases { look[keyPath: r.value] = 0 }
+        for r in VideoRetouch.allCases { retouchValue(r).wrappedValue = 0 }
     }
 
     private func load() async {
-        box.look = look
+        box.looks = looks
         let asset = AVURLAsset(url: movie.url)
         self.asset = asset
         guard let c = try? await VideoLook.composition(for: asset, box: box) else {
@@ -414,7 +476,7 @@ struct VideoEditView: View {
         saving = 0
         defer { saving = nil }
         // Export owns a snapshot: comparison gestures and later preview frames must not change the saved movie.
-        let exportBox = LookBox(look: look, adjust: adjust, autoTone: box.autoTone)
+        let exportBox = LookBox(looks: looks, roster: box.roster, adjust: adjust, autoTone: box.autoTone)
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
             message = "Yumiro can't add to Photos. You can allow it in Settings › Yumiro."; return
@@ -470,12 +532,13 @@ private enum VideoRetouch: String, CaseIterable, Identifiable {
     case smooth = "Smooth", teeth = "Whiten teeth", eyes = "Brighten eyes", tone = "Even tone"
     var id: String { rawValue }
 
-    var value: WritableKeyPath<LiveLook, Float> {
+    /// The value it changes on the selected face; Smooth has none, as it's for every face.
+    var value: WritableKeyPath<FaceShape, Float>? {
         switch self {
-        case .smooth: return \.smooth
-        case .teeth: return \.shape.retouch.teeth
-        case .eyes: return \.shape.retouch.eyes
-        case .tone: return \.shape.retouch.tone
+        case .smooth: return nil
+        case .teeth: return \.retouch.teeth
+        case .eyes: return \.retouch.eyes
+        case .tone: return \.retouch.tone
         }
     }
 
@@ -554,11 +617,12 @@ private struct FrameStrip: View {
     }
 }
 
-/// The photo editor's face lines over the video, in step with the frame on screen. The sliders change every face here,
-/// so every face has the selected colour.
+/// The photo editor's face lines over the video, in step with the frame on screen: the face the sliders change has the
+/// selected colour and the others are white.
 private struct VideoFaceGuides: View, Animatable {
     let player: AVPlayer
     let box: LookBox
+    let selected: Int
     var zoom: CGFloat
     var pan: CGSize
 
@@ -576,9 +640,12 @@ private struct VideoFaceGuides: View, Animatable {
                 let s = min(area.width / lines.size.width, area.height / lines.size.height)
                 let fw = lines.size.width * s, fh = lines.size.height * s
                 // Placed where the zoomed video is, rather than scaled with it, so the lines stay sharp and the same width.
-                ctx.stroke(FaceGuides.path(lines.curves, area.width / 2 - fw * zoom / 2 + pan.width,
-                                           area.height / 2 - fh * zoom / 2 + pan.height, fw * zoom, fh * zoom),
-                           with: .color(.faceGuide), style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                for mine in [false, true] {   // the selected face's on top
+                    let curves = lines.faces.filter { ($0.id == selected) == mine }.flatMap(\.curves)
+                    ctx.stroke(FaceGuides.path(curves, area.width / 2 - fw * zoom / 2 + pan.width,
+                                               area.height / 2 - fh * zoom / 2 + pan.height, fw * zoom, fh * zoom),
+                               with: .color(mine ? .faceGuide : .white), style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+                }
             }
         }
     }

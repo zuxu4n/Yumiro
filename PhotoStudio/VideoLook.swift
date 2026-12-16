@@ -1,27 +1,41 @@
+import Accelerate
 import AVFoundation
 import CoreImage
 import ImageIO
 import Observation
 
-/// The lines beside each face in one composed frame, in normalised top-left coordinates of a `size` picture.
+/// The faces in one composed frame, with the lines beside each, in normalised top-left coordinates of a `size` picture.
 struct FaceLines: Equatable {
+    struct Face: Equatable {
+        var id: Int   // the person, in the video's FaceRoster
+        var box: CGRect
+        var curves: [[CGPoint]]
+    }
     var time: Double
     var size: CGSize
-    var curves: [[CGPoint]]
+    var faces: [Face]   // biggest first
+
+    /// The person whose face holds `p`, with the photo editor's reach: nearest centre first where faces overlap.
+    func face(at p: CGPoint) -> Int? {
+        func far(_ f: Face) -> CGFloat { hypot(f.box.midX - p.x, f.box.midY - p.y) }
+        return faces.filter { $0.box.insetBy(dx: -$0.box.width * 0.15, dy: -$0.box.height * 0.15).contains(p) }.min { far($0) < far($1) }?.id
+    }
 }
 
 /// Thread-safe settings for a video composition. The preview follows the sliders; an export owns a frozen copy.
 final class LookBox: @unchecked Sendable {
     private let lock = NSLock()
-    private var _look = LiveLook()
+    private var _looks = VideoLooks()
+    private var _roster = FaceRoster()
     private var _comparing = false
     private var _scrubbing = false
     private var _adjust = Adjustments()
     private var _autoTone: AutoTone?
     private var _guideView: CGSize?
     private var _lines: [FaceLines] = []   // oldest drawn first
-    init(look: LiveLook = LiveLook(), adjust: Adjustments = Adjustments(), autoTone: AutoTone? = nil) {
-        _look = look
+    init(looks: VideoLooks = VideoLooks(), roster: FaceRoster = FaceRoster(), adjust: Adjustments = Adjustments(), autoTone: AutoTone? = nil) {
+        _looks = looks
+        _roster = roster
         _adjust = adjust
         _autoTone = autoTone
     }
@@ -35,9 +49,16 @@ final class LookBox: @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return _autoTone }
         set { lock.lock(); _autoTone = newValue; lock.unlock() }
     }
-    var look: LiveLook {
-        get { lock.lock(); defer { lock.unlock() }; return _look }
-        set { lock.lock(); _look = newValue; lock.unlock() }
+    var looks: VideoLooks {
+        get { lock.lock(); defer { lock.unlock() }; return _looks }
+        set { lock.lock(); _looks = newValue; lock.unlock() }
+    }
+    /// Everyone seen in the video so far. An export starts from a copy, so the sliders stay with the same people.
+    var roster: FaceRoster { lock.lock(); defer { lock.unlock() }; return _roster }
+    /// The people these faces of one frame are.
+    func name(_ faces: [(track: Int, colours: FaceColours)], held: inout [Int: FaceRoster.Held]) -> [Int] {
+        lock.lock(); defer { lock.unlock() }
+        return _roster.name(faces, held: &held)
     }
     var comparing: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _comparing }
@@ -106,6 +127,9 @@ final class LookCompositor: NSObject, AVVideoCompositing {
     private var lastTime = -Double.infinity   // the last frame its faces were followed in
     private var scrubbed = false              // the last one was drawn while scrubbing
     private var hadFaces = false
+    private var held: [Int: FaceRoster.Held] = [:]   // who each followed face is
+    private var shot: [Float] = []                   // the last frame, very small, to notice a cut
+    private var lastLook = -Double.infinity          // when a cut last had its faces looked for
     private var drawn = 0, spent = 0.0, slowest = 0.0   // frames drawn and their milliseconds, for the timings log
 
     deinit {
@@ -134,8 +158,11 @@ final class LookCompositor: NSObject, AVVideoCompositing {
             let w = CVPixelBufferGetWidth(upright), h = CVPixelBufferGetHeight(upright)
             var img = CIImage(cvPixelBuffer: src).oriented(ins.orientation)
             img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-            if !ins.box.comparing {   // crop, turn, flip, light and colour
+            let comparing = ins.box.comparing
+            var mirrored = false
+            if !comparing {   // crop, turn, flip, light and colour
                 let adjust = ins.box.adjust
+                mirrored = adjust.mirrored
                 if adjust.auto > 0.001, ins.box.autoTone == nil {   // none of the strip's frames came: this one decides for all
                     let k = 240 / max(img.extent.width, img.extent.height)
                     let small = img.transformed(by: CGAffineTransform(scaleX: k, y: k))
@@ -146,37 +173,62 @@ final class LookCompositor: NSObject, AVVideoCompositing {
             img = img.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / img.extent.width, y: CGFloat(h) / img.extent.height))
             ci.render(img, to: upright, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: CGColorSpaceCreateDeviceRGB())
 
-            let look = ins.box.look, plain = ins.box.comparing || look.isOff, guideView = ins.box.guideView
+            let looks = ins.box.looks, plain = comparing || looks.isOff, guideView = ins.box.guideView
             if plain && guideView == nil { request.finish(withComposedVideoFrame: upright); return }
             let t = request.compositionTime.seconds
             let frame = LiveRenderer.rgba(upright)
             let quick = ins.box.scrubbing && lastTime.isFinite
+            let small = Self.tiny(frame), cut = small.count == shot.count && vDSP.mean(vDSP.absolute(vDSP.subtract(small, shot))) > 18
+            shot = small
+            var lookNow = false
             if quick {
                 tracker.forgetMotion()
             } else if scrubbed || t < lastTime || t - lastTime > 1 {
                 tracker.restart(on: frame)   // the first frame, a jump, or the frame a finger stopped on
+                lastLook = t
+            } else if cut, t - lastLook > 0.25 {
+                lookNow = true               // another shot, so other faces; not over and over in a fast pan
+                lastLook = t
             }
             scrubbed = quick
             lastTime = t
-            var faces = tracker.update(frame, time: t)
-            if quick, faces.isEmpty, hadFaces {   // moved too far to follow
+            var found = tracker.follow(frame, time: t, lookNow: lookNow)
+            if quick, found.isEmpty, hadFaces {   // moved too far to follow
                 tracker.restart(on: frame)
-                faces = tracker.update(frame, time: t)
+                found = tracker.follow(frame, time: t)
             }
-            hadFaces = !faces.isEmpty
+            hadFaces = !found.isEmpty
+            let faces = found.map(\.face)
+            let people = ins.box.name(found.map { ($0.track, FaceColours(of: $0.face, in: frame, mirrored: mirrored)) }, held: &held)
+            let shapes = people.map { plain ? FaceShape() : looks[$0] }
             if let guideView {
                 // As in the photo editor: they follow the shape sliders, and stay 14 points off the face on screen.
                 let scale = min(guideView.width / CGFloat(w), guideView.height / CGFloat(h))
-                var shape = plain ? FaceShape() : look.shape
-                shape.pushes = []; shape.positionX = 0; shape.positionY = 0   // as LiveRenderer.plan leaves them out
-                ins.box.record(FaceLines(time: t, size: CGSize(width: w, height: h), curves: faces.flatMap {
-                    FaceAnalyzer.guideCurves(for: $0, width: w, height: h, shape: shape, minGap: 14 / max(scale, 0.001))
+                ins.box.record(FaceLines(time: t, size: CGSize(width: w, height: h), faces: faces.indices.map { i in
+                    FaceLines.Face(id: people[i], box: faces[i].box,
+                                   curves: FaceAnalyzer.guideCurves(for: faces[i], width: w, height: h, shape: shapes[i], minGap: 14 / max(scale, 0.001)))
                 }))
             }
             if plain { request.finish(withComposedVideoFrame: upright); return }
-            let plan = LiveRenderer.plan(faces: faces, look: look, width: w, height: h, frame: frame)
+            let plan = LiveRenderer.plan(faces: faces, shapes: shapes, smooth: looks.smooth, width: w, height: h, frame: frame)
             let out = renderer.render(upright, plan: plan, into: request.renderContext.newPixelBuffer())
             request.finish(withComposedVideoFrame: out)
+        }
+    }
+
+    /// The frame's brightness in 32 x 32 places, 0...255.
+    private static func tiny(_ f: RGBAImage) -> [Float] {
+        let n = 32, per = 3   // a few pixels from each place
+        return f.pixels.withUnsafeBufferPointer { px in
+            (0..<n * n).map { i in
+                var sum: Float = 0
+                for k in 0..<per * per {
+                    let x = ((i % n) * per + k % per) * f.width / (n * per), y = ((i / n) * per + k / per) * f.height / (n * per)
+                    let at = (y * f.width + x) * 4
+                    sum += 0.3 * Float(px[at]) + 0.59 * Float(px[at + 1]) + 0.11 * Float(px[at + 2])
+                }
+                return sum / Float(per * per)
+            }
         }
     }
 

@@ -75,6 +75,13 @@ struct CanvasZoom {
 
     mutating func endDrag() { dragStart = nil }
 
+    /// The part of the picture under a point of the canvas, from 0 to 1 across and down it.
+    func place(_ p: CGPoint, view: CGSize, picture: CGSize) -> CGPoint {
+        let f = Self.fitted(picture, in: view)
+        return CGPoint(x: 0.5 + (p.x - view.width / 2 - pan.width) / max(1, f.width * zoom),
+                       y: 0.5 + (p.y - view.height / 2 - pan.height) / max(1, f.height * zoom))
+    }
+
     /// The size of `picture` fitted to `view`.
     static func fitted(_ picture: CGSize, in view: CGSize) -> CGSize {
         guard picture.width > 0, picture.height > 0 else { return view }

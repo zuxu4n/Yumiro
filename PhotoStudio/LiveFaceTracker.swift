@@ -7,6 +7,7 @@ import CoreGraphics
 /// with a One Euro filter, so a still face doesn't shimmer and a moving one doesn't lag.
 final class LiveFaceTracker {
     private struct Tracked {
+        let id: Int             // this face for as long as it's followed
         var raw: [CGPoint]      // the last mesh, frame pixels; places the next crop
         var depth: [CGFloat]    // towards the camera, frame pixels
         var filter = OneEuro()
@@ -14,6 +15,7 @@ final class LiveFaceTracker {
     }
 
     private var tracked: [Tracked] = []
+    private var nextID = 0
     private var pending: [(points: [CGPoint], depth: [CGFloat])]?   // a finished detection, merged on the next frame
     private var detecting = false
     private var framesSinceDetect = 0
@@ -34,7 +36,12 @@ final class LiveFaceTracker {
         reset()
         framesSinceDetect = 0
         tracked = Self.find(in: img).sorted { bounds($0.points).width > bounds($1.points).width }
-            .prefix(maxFaces).map { Tracked(raw: $0.points, depth: $0.depth) }
+            .prefix(maxFaces).map { newTrack($0) }
+    }
+
+    private func newTrack(_ f: (points: [CGPoint], depth: [CGFloat])) -> Tracked {
+        nextID += 1
+        return Tracked(id: nextID, raw: f.points, depth: f.depth)
     }
 
     /// The next frame is from another moment: follow the faces to it without steadying them against the last one.
@@ -51,22 +58,24 @@ final class LiveFaceTracker {
     }
 
     /// The faces in this frame (`img`, at `time` seconds), normalised to the frame, biggest first.
-    func update(_ img: RGBAImage, time: Double) -> [FaceGeometry] {
+    func update(_ img: RGBAImage, time: Double) -> [FaceGeometry] { follow(img, time: time).map(\.face) }
+
+    /// The same, each with the number it keeps for as long as it's followed. `lookNow` finds new faces in this very frame
+    /// (a video that cut to another shot) instead of waiting for the next search.
+    func follow(_ img: RGBAImage, time: Double, lookNow: Bool = false) -> [(track: Int, face: FaceGeometry)] {
         let w = CGFloat(img.width), h = CGFloat(img.height)
         lock.lock()
-        let found = pending
+        var found = pending ?? []
         pending = nil
+        if lookNow { search += 1 }   // a search still running is on the last shot
         lock.unlock()
-        if let found {
-            for f in found where tracked.count < maxFaces {
-                let c = centre(f.points)
-                if !tracked.contains(where: { bounds($0.raw).insetBy(dx: -4, dy: -4).contains(c) }) {
-                    tracked.append(Tracked(raw: f.points, depth: f.depth))
-                }
-            }
-        }
+        if lookNow { found = Self.find(in: img); framesSinceDetect = 0 }
         var kept: [Tracked] = []
-        for var t in tracked {
+        for (i, var t) in (tracked + found.map { newTrack($0) }).enumerated() {
+            if i >= tracked.count {   // new, unless it's a face that's already followed
+                let c = centre(t.raw)
+                if kept.count >= maxFaces || kept.contains(where: { bounds($0.raw).insetBy(dx: -4, dy: -4).contains(c) }) { continue }
+            }
             guard let m = try? FaceMeshEngine.shared.track(in: img, previous: t.raw) else { continue }
             let c = centre(m.points)
             if kept.contains(where: { bounds($0.raw).contains(c) }) { continue }   // two tracks have landed on one face
@@ -102,8 +111,8 @@ final class LiveFaceTracker {
             let n = 478
             let pts = (0..<n).map { CGPoint(x: t.shown[$0 * 2] / Double(w), y: t.shown[$0 * 2 + 1] / Double(h)) }
             let depth = (0..<n).map { CGFloat(t.shown[2 * n + $0]) / w }
-            return LiveFaceTracker.geometry(mesh: pts, depth: depth)
-        }.sorted { $0.box.width > $1.box.width }
+            return (t.id, LiveFaceTracker.geometry(mesh: pts, depth: depth))
+        }.sorted { $0.face.box.width > $1.face.box.width }
     }
 
     private func centre(_ p: [CGPoint]) -> CGPoint { let b = bounds(p); return CGPoint(x: b.midX, y: b.midY) }

@@ -63,19 +63,24 @@ final class LiveRenderer {
 
     /// Masks and handles for `faces` in a w x h frame. `small` is the frame at lowSide, for Even skin tone.
     static func plan(faces: [FaceGeometry], look: LiveLook, width w: Int, height h: Int, frame: RGBAImage) -> Plan {
+        plan(faces: faces, shapes: [FaceShape](repeating: look.shape, count: faces.count), smooth: look.smooth, width: w, height: h, frame: frame)
+    }
+
+    /// The same with a shape and Retouch values for each face.
+    static func plan(faces: [FaceGeometry], shapes: [FaceShape], smooth: Float, width w: Int, height h: Int, frame: RGBAImage) -> Plan {
         var p = Plan()
-        guard !faces.isEmpty, !look.isOff else { return p }
+        guard !faces.isEmpty else { return p }
         let s = min(1.0, maskSide / Double(max(w, h)))
         p.maskW = max(1, Int(Double(w) * s)); p.maskH = max(1, Int(Double(h) * s))
-        if look.smooth > 0.001 {
+        if smooth > 0.001 {
             p.smoothMask = FaceAnalyzer.skinMask(faces: faces, width: p.maskW, height: p.maskH)
-            p.strength = look.smooth
+            p.strength = smooth
             p.radius = max(3, Float(faces.map(\.box.width).max() ?? 0.2) * Float(w) / 40)
         }
-        let retouch = [FaceRetouch](repeating: look.shape.retouch, count: faces.count)
-        if !look.shape.retouch.isOff {
+        let retouch = shapes.map(\.retouch)
+        if retouch.contains(where: { !$0.isOff }) {
             p.retouchMasks = Retouch.strengthMasks(faces: faces, retouch: retouch, width: p.maskW, height: p.maskH)
-            if look.shape.retouch.tone > 0.001 {
+            if retouch.contains(where: { $0.tone > 0.001 }) {
                 let ls = min(1.0, lowSide / Double(max(w, h)))
                 p.lowW = max(1, Int(Double(w) * ls)); p.lowH = max(1, Int(Double(h) * ls))
                 p.low = Retouch.skinAverages(frame, faces: faces, retouch: retouch, width: p.lowW, height: p.lowH)
@@ -83,11 +88,9 @@ final class LiveRenderer {
                 p.low = [0, 0, 0, 0]
             }
         }
-        var shape = look.shape
-        shape.pushes = []
-        shape.positionX = 0; shape.positionY = 0
-        if !shape.isOff {
-            p.ops = FaceAnalyzer.warpOps(faces: faces, shapes: [FaceShape](repeating: shape, count: faces.count), width: w, height: h)
+        let sliders = shapes.map { var s = $0; s.pushes = []; s.positionX = 0; s.positionY = 0; return s }
+        if sliders.contains(where: { !$0.isOff }) {
+            p.ops = FaceAnalyzer.warpOps(faces: faces, shapes: sliders, width: w, height: h)
         }
         return p
     }

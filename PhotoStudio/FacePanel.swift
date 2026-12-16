@@ -106,8 +106,8 @@ struct FacePanel<PositionRow: View>: View {
 extension FacePanel where PositionRow == EmptyView {
     /// Without Position, for a picture that has no oval to drag.
     init(area: Binding<FaceArea>, subtabs: Binding<[FaceArea: String]>, value: @escaping (FaceFeature) -> Binding<Float>,
-         edited: @escaping (FaceFeature) -> Bool, canResetAll: Bool, resetAll: @escaping () -> Void, editing: @escaping (Bool) -> Void) {
-        self.init(area: area, subtabs: subtabs, offers: { $0 != .position }, value: value, edited: edited,
+         edited: @escaping (FaceFeature) -> Bool, whichFace: String?, canResetAll: Bool, resetAll: @escaping () -> Void, editing: @escaping (Bool) -> Void) {
+        self.init(area: area, subtabs: subtabs, offers: { $0 != .position }, value: value, edited: edited, whichFace: whichFace,
                   canResetAll: canResetAll, resetAll: resetAll, editing: editing, positionRow: { EmptyView() })
     }
 }
