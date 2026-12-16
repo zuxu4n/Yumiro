@@ -16,13 +16,9 @@ struct ContentView: View {
     @State private var sliding = false     // a slider is being dragged
     @State private var touching = false    // a finger is on the photo
     @State private var confirmClose = false
-    @State private var zoom: CGFloat = 1       // 1 = whole photo fits
-    @State private var pan: CGSize = .zero     // offset of the zoomed photo from the centre, in points
-    @State private var pinchStart: (zoom: CGFloat, pan: CGSize)?
-    @State private var pinchCentre: CGPoint?       // the two fingers' middle point when the current two-finger move began
-    @State private var pinchScale: (now: CGFloat, base: CGFloat) = (1, 1)   // the pinch's scale, and its value at that start
-    @State private var twoFingers: Set<Int> = []   // which of the pinch (0) and two-finger pan (1) are under way
-    @State private var dragStart: CGSize?      // pan when a one-finger drag began
+    @State private var canvasZoom = CanvasZoom()
+    private var zoom: CGFloat { canvasZoom.zoom }
+    private var pan: CGSize { canvasZoom.pan }
     @State private var brushRing = false       // show the Heal brush size while its slider moves
     @State private var area: FaceArea = .face          // the Face main tab shown
     @State private var subtabs: [FaceArea: String] = [:]  // the subtab picked in each main tab
@@ -36,7 +32,6 @@ struct ContentView: View {
     @State private var panelHeight: CGFloat = 184   // the tool panel's own height, measured
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var cropPan = false         // Adjust › Crop: this drag started off the frame, so it pans
-    private let maxZoom: CGFloat = 8
 
     var body: some View {
         ZStack {
@@ -70,7 +65,7 @@ struct ContentView: View {
                 }
                 return
             }
-            zoom = 1; pan = .zero
+            canvasZoom.fit()
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self) { await model.load(data: data) }
                 else { model.error = "This photo can't be opened. If it's in iCloud, open it in Photos so it downloads, then try again." }
@@ -96,7 +91,7 @@ struct ContentView: View {
             model.toolShown(t)
             if old == .adjust || t == .adjust {
                 // The crop and turn show only in Adjust, so the picture changes shape: start from the whole of it.
-                if !model.adjust.shapeOff { zoom = 1; pan = .zero }
+                if !model.adjust.shapeOff { canvasZoom.fit() }
                 model.renderPreview()
             }
             if t == .heal, model.healMode.selects { model.preparePeople() }
@@ -232,7 +227,7 @@ struct ContentView: View {
 
     private func closePhoto() {
         withAnimation { model.close() }
-        zoom = 1; pan = .zero
+        canvasZoom.fit()
     }
 
     // MARK: Canvas with pinch zoom, pan, hold-to-compare and tap-to-heal
@@ -298,7 +293,7 @@ struct ContentView: View {
                             .foregroundStyle(Color.primary)
                             .padding(.horizontal, 12).padding(.vertical, 5)
                             .frame(minHeight: 28)
-                            .background(canvasControlBackground())
+                            .background(CanvasControlBackground())
                             .frame(maxHeight: .infinity, alignment: .top).padding(.top, 10)
                             .transition(.opacity)
                             .allowsHitTesting(false)
@@ -325,13 +320,13 @@ struct ContentView: View {
                     // While zoomed a one-finger drag pans, so holding the photo doesn't compare (the Compare button still does).
                     // With Reshape on, holding a face is the start of a push, so only the Compare button compares.
                     // With Position shown, holding the photo is the start of moving the oval.
-                    if model.tool != .heal, !reshapeOn, !positionOn, !paintOn, !cropOn { comparing = pressing && zoom <= 1.01 && pinchStart == nil }
+                    if model.tool != .heal, !reshapeOn, !positionOn, !paintOn, !cropOn { comparing = pressing && zoom <= 1.01 && !canvasZoom.pinching }
                 }, perform: {})
                 .simultaneousGesture(DragGesture(minimumDistance: 0)
                     .onChanged { v in
                         if !touching { touching = true }
                         if reshapeOn {
-                            if pinchStart != nil {
+                            if canvasZoom.pinching {
                                 // A second finger came down: this is a pinch, not a push.
                                 if reshapeDrag == true { model.cancelReshape() }
                                 reshapeDrag = false
@@ -346,7 +341,7 @@ struct ContentView: View {
                             }
                         }
                         if paintOn {
-                            if pinchStart != nil {
+                            if canvasZoom.pinching {
                                 // A second finger came down: a pinch, so the stroke so far stays and painting stops.
                                 if paintDrag == true { endPaint() }
                                 paintDrag = false
@@ -361,7 +356,7 @@ struct ContentView: View {
                             }
                         }
                         if cropOn {
-                            if pinchStart != nil {
+                            if canvasZoom.pinching {
                                 if cropDrag != nil { model.sliderEditing(false) }
                                 cropDrag = nil
                                 cropPan = true
@@ -390,7 +385,7 @@ struct ContentView: View {
                             }
                         }
                         if positionOn {
-                            if pinchStart != nil {
+                            if canvasZoom.pinching {
                                 if positionDrag == true { model.cancelPosition() }
                                 positionDrag = false
                             } else if positionDrag == nil {
@@ -403,14 +398,10 @@ struct ContentView: View {
                                 return
                             }
                         }
-                        guard zoom > 1.01, pinchStart == nil else { dragStart = nil; return }
-                        // Starts from where the photo is now, so lifting one finger after a pinch doesn't jump.
-                        let start = dragStart ?? CGSize(width: pan.width - v.translation.width, height: pan.height - v.translation.height)
-                        dragStart = start
-                        pan = clampedPan(CGSize(width: start.width + v.translation.width, height: start.height + v.translation.height), zoom: zoom, view: geo.size)
+                        canvasZoom.drag(by: v.translation, view: geo.size, picture: shownSize)
                     }
                     .onEnded { _ in
-                        touching = false; dragStart = nil
+                        touching = false; canvasZoom.endDrag()
                         if reshapeDrag == true { model.endReshape() }
                         reshapeDrag = nil
                         if positionDrag == true { model.endPosition() }
@@ -440,7 +431,7 @@ struct ContentView: View {
                 .font(.system(size: 20))
                 .foregroundStyle(comparing ? Color.accentText : Color.primary)
                 .frame(width: 44, height: 44)
-                .background(canvasControlBackground(active: comparing))
+                .background(CanvasControlBackground(active: comparing))
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .onLongPressGesture(minimumDuration: 0, maximumDistance: 60, pressing: { comparing = $0 }, perform: {})
                 .accessibilityLabel("Compare with the original")
@@ -453,101 +444,26 @@ struct ContentView: View {
                 .allowsHitTesting(!cropOn)
                 .accessibilityHidden(model.busy != nil || cropOn)   // hidden on screen, so hidden from VoiceOver too
             Spacer()
-            if zoom > 1.01 {
-                Button {
-                    withMovement { zoom = 1; pan = .zero }
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "arrow.down.right.and.arrow.up.left")
-                            .font(.system(size: 20))
-                        Text(String(format: "%.1f×", zoom))
-                            .font(.footnote.weight(.medium))
-                            .monospacedDigit()
-                    }
-                    .foregroundStyle(Color.primary)
-                    .padding(.horizontal, 12)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .background(canvasControlBackground())
-                    .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Zoom \(String(format: "%.1f", zoom)) times. Fit the photo")
-                .transition(.opacity)
+            if canvasZoom.zoomed {
+                FitZoomButton(zoom: zoom, picture: "photo") { withMovement { canvasZoom.fit() } }
             }
         }
         .padding(Space.m)
         .frame(maxHeight: .infinity, alignment: .bottom)
-        .animation(.default, value: zoom > 1.01)
+        .animation(.default, value: canvasZoom.zoomed)
     }
 
-    /// A shared material surface for the canvas controls and the non-interactive Original badge.
-    private func canvasControlBackground(active: Bool = false) -> some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(.regularMaterial)
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.accentColor.opacity(active ? 0.12 : 0))
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(active ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.08), lineWidth: 1)
-            }
-            .shadow(color: .black.opacity(0.08), radius: 2, x: 0, y: 1)
-    }
-
-    /// Two fingers pinch and move the photo together: the photo point that was under the fingers' middle when they
-    /// came down stays under it, at the pinch's zoom. Either recognizer starting again (a finger lifted and came back)
-    /// starts from where the photo is now, so nothing jumps.
     private func twoFingerEvent(_ kind: Int, _ state: UIGestureRecognizer.State, _ centre: CGPoint, _ scale: CGFloat?, view: CGSize) {
         guard model.hasImage else { return }
-        switch state {
-        case .began, .changed:
-            twoFingers.insert(kind)
-            if state == .began, scale != nil { pinchScale = (1, 1) }
-            if let scale { pinchScale.now = scale }
-            if state == .began || pinchCentre == nil || pinchStart == nil {
-                pinchStart = (zoom, pan)
-                pinchCentre = centre
-                pinchScale.base = pinchScale.now
-            }
-            guard let start = pinchStart, let c0 = pinchCentre else { return }
+        if canvasZoom.twoFingers(kind, state, centre, scale, view: view, picture: shownSize) {
+            withAnimation(Motion.movement(.easeOut(duration: 0.2))) { canvasZoom.settle(view: view, picture: shownSize) }
+        } else if canvasZoom.pinching {
             comparing = false
-            let z = min(maxZoom, max(1, start.zoom * pinchScale.now / max(0.01, pinchScale.base)))
-            let k = z / start.zoom
-            let a = CGPoint(x: c0.x - view.width / 2, y: c0.y - view.height / 2)
-            let c = CGPoint(x: centre.x - view.width / 2, y: centre.y - view.height / 2)
-            zoom = z
-            // Past the photo's edges (always, at the fitted size) it follows the fingers a third as far, then springs
-            // back when they lift, so the move is visible but the photo can't be lost off screen.
-            let want = CGSize(width: c.x - (a.x - start.pan.width) * k, height: c.y - (a.y - start.pan.height) * k)
-            let fit = clampedPan(want, zoom: z, view: view)
-            pan = CGSize(width: fit.width + (want.width - fit.width) / 3, height: fit.height + (want.height - fit.height) / 3)
-        default:
-            twoFingers.remove(kind)
-            pinchCentre = nil   // the other one, if still going, starts again from here
-            guard twoFingers.isEmpty else { return }
-            pinchStart = nil
-            dragStart = nil
-            withAnimation(Motion.movement(.easeOut(duration: 0.2))) {
-                if zoom < 1.05 { zoom = 1; pan = .zero } else { pan = clampedPan(pan, zoom: zoom, view: view) }
-            }
         }
     }
 
     /// The photo's aspect-fit size in the canvas at zoom 1.
-    private func fittedSize(_ view: CGSize) -> CGSize {
-        let img = shownSize
-        guard img.width > 0, img.height > 0 else { return view }
-        let s = min(view.width / img.width, view.height / img.height)
-        return CGSize(width: img.width * s, height: img.height * s)
-    }
-
-    /// Stops the zoomed photo being dragged past its edges (a dimension smaller than the canvas stays centred).
-    private func clampedPan(_ p: CGSize, zoom z: CGFloat, view: CGSize) -> CGSize {
-        let f = fittedSize(view)
-        let mx = max(0, (f.width * z - view.width) / 2), my = max(0, (f.height * z - view.height) / 2)
-        return CGSize(width: min(mx, max(-mx, p.width)), height: min(my, max(-my, p.height)))
-    }
+    private func fittedSize(_ view: CGSize) -> CGSize { CanvasZoom.fitted(shownSize, in: view) }
 
     /// The size of the picture on screen: in Adjust it's turned (and cropped, outside Crop), elsewhere it's the preview.
     private var shownSize: CGSize {

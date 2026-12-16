@@ -47,6 +47,10 @@ struct VideoEditView: View {
     @State private var box = LookBox()
     @State private var sliding = false     // a Face slider is being dragged
     @State private var comparing = false
+    @State private var canvasZoom = CanvasZoom()
+    @State private var touch: VideoTouch?           // what the finger on the video is doing
+    @State private var holdTask: Task<Void, Never>?
+    @GestureState private var touching = false
     @State private var videoArea = CGSize.zero
     @State private var controlsHeight: CGFloat = 236
     @State private var screenHeight: CGFloat = 800
@@ -55,14 +59,30 @@ struct VideoEditView: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar.dynamicTypeSize(.large)
-            PlayerLayerView(player: player)
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { _ in if !box.comparing { box.comparing = true; comparing = true; refresh() } }
-                    .onEnded { _ in box.comparing = false; comparing = false; refresh() })
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { videoArea = $0; updateGuides() }
+            Color(.secondarySystemBackground)
+                .overlay {
+                    PlayerLayerView(player: player)
+                        .scaleEffect(canvasZoom.zoom)
+                        .offset(canvasZoom.pan)
+                        .allowsHitTesting(false)   // zoomed, it would reach over the bars
+                }
+                .clipped()
+                .contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 0)
+                    .updating($touching) { _, on, _ in on = true }
+                    .onChanged { touchMoved($0.translation) }
+                    .onEnded { _ in touchEnded() })
+                .gesture(PinchRecognizer { state, centre, scale in twoFingerEvent(0, state, centre, scale) })
+                .gesture(TwoFingerPanRecognizer { state, centre, _ in twoFingerEvent(1, state, centre, nil) })
+                .onChange(of: touching) { _, on in if !on { touchEnded() } }   // also when iOS cuts the touch short
+                .onGeometryChange(for: CGSize.self) { $0.size } action: {
+                    videoArea = $0
+                    canvasZoom.settle(view: $0, picture: pictureSize)
+                    updateGuides()
+                }
                 .overlay {
                     if panel != .adjust {
-                        VideoFaceGuides(player: player, box: box)
+                        VideoFaceGuides(player: player, box: box, zoom: canvasZoom.zoom, pan: canvasZoom.pan)
                             .opacity(sliding || comparing ? 0.3 : 1)   // dim, don't hide, while adjusting, as on photos
                             .animation(.easeInOut(duration: sliding ? 0.15 : 0.35), value: sliding || comparing)
                             .allowsHitTesting(false)
@@ -70,6 +90,18 @@ struct VideoEditView: View {
                     }
                 }
                 .overlay(alignment: .bottomTrailing) { timeLabel.padding(Space.s) }
+                .overlay(alignment: .bottomLeading) {
+                    Group {
+                        if canvasZoom.zoomed {
+                            FitZoomButton(zoom: canvasZoom.zoom, picture: "video") {
+                                withMovement { canvasZoom.fit() }
+                                zoomEnded()
+                            }
+                        }
+                    }
+                    .padding(Space.s)
+                    .animation(.default, value: canvasZoom.zoomed)
+                }
             HStack(spacing: Space.s) {
                 playButton
                 if duration > 0 {
@@ -122,6 +154,7 @@ struct VideoEditView: View {
         .onDisappear {
             compositionTask?.cancel()
             stripTask?.cancel()
+            holdTask?.cancel()
             player.pause()
             if let loop { NotificationCenter.default.removeObserver(loop) }
             try? FileManager.default.removeItem(at: movie.url)   // our own temporary copy
@@ -150,7 +183,7 @@ struct VideoEditView: View {
             StudioIconButton(icon: "xmark", label: "Close video") { close() }
                 .disabled(saving != nil)
             Spacer()
-            Text("Hold the video to compare").font(.footnote).foregroundStyle(Color.textSecondary)
+            Text("Hold to compare · Pinch to zoom").font(.footnote).foregroundStyle(Color.textSecondary)
             Spacer()
             Button("Save") { Task { await save() } }
                 .buttonStyle(.borderedProminent)
@@ -198,6 +231,58 @@ struct VideoEditView: View {
             scrubTime = nil
             refresh()
         }
+    }
+
+    // MARK: Fingers on the video
+
+    private var pictureSize: CGSize { composition?.renderSize ?? .zero }
+
+    /// One finger: holding still compares, and dragging a zoomed video moves it. It waits a moment before comparing, as
+    /// it may be the first finger of a pinch.
+    private func touchMoved(_ moved: CGSize) {
+        if canvasZoom.pinching { touch = .moving }   // what's left of a pinch only moves the video
+        switch touch {
+        case nil:
+            touch = .waiting
+            holdTask = Task {
+                try? await Task.sleep(for: .milliseconds(150))
+                if !Task.isCancelled, touch == .waiting { touch = .comparing; compare(true) }
+            }
+        case .waiting where canvasZoom.zoomed && hypot(moved.width, moved.height) > 8: touch = .moving
+        case .moving: canvasZoom.drag(by: moved, view: videoArea, picture: pictureSize)
+        default: break
+        }
+    }
+
+    private func touchEnded() {
+        holdTask?.cancel()
+        touch = nil
+        canvasZoom.endDrag()
+        compare(false)
+    }
+
+    private func twoFingerEvent(_ kind: Int, _ state: UIGestureRecognizer.State, _ centre: CGPoint, _ scale: CGFloat?) {
+        if canvasZoom.twoFingers(kind, state, centre, scale, view: videoArea, picture: pictureSize) {
+            withAnimation(Motion.movement(.easeOut(duration: 0.2))) { canvasZoom.settle(view: videoArea, picture: pictureSize) }
+            zoomEnded()
+        } else if canvasZoom.pinching {
+            holdTask?.cancel()
+            if touch != nil { touch = .moving }
+            compare(false)
+        }
+    }
+
+    private func compare(_ on: Bool) {
+        guard box.comparing != on else { return }
+        box.comparing = on
+        comparing = on
+        refresh()
+    }
+
+    /// The lines keep their distance from the face on screen, so a paused frame's are worked out again at the new zoom.
+    private func zoomEnded() {
+        updateGuides()
+        if box.guideView != nil { refresh() }
     }
 
     private var controls: some View {
@@ -296,6 +381,8 @@ struct VideoEditView: View {
         guard let asset, let c = try? await VideoLook.composition(for: asset, box: box) else { return }
         guard !Task.isCancelled else { return }
         composition = c
+        canvasZoom.fit()   // the picture has a new shape
+        updateGuides()
         player.currentItem?.videoComposition = c
         refresh()
     }
@@ -313,7 +400,8 @@ struct VideoEditView: View {
 
     /// The lines show with the Face and Retouch controls. Faces are only looked for when they or an effect need them.
     private func updateGuides() {
-        let wanted = panel != .adjust && videoArea.width > 0 ? videoArea : nil
+        let z = canvasZoom.zoom
+        let wanted = panel != .adjust && videoArea.width > 0 ? CGSize(width: videoArea.width * z, height: videoArea.height * z) : nil
         guard box.guideView != wanted else { return }
         let first = box.guideView == nil && wanted != nil
         box.guideView = wanted
@@ -368,6 +456,9 @@ struct VideoEditView: View {
         }
     }
 }
+
+/// What one finger on the video is doing.
+private enum VideoTouch { case waiting, comparing, moving }
 
 /// The video editor's tabs.
 private enum VideoPanel: String, CaseIterable {
@@ -465,9 +556,17 @@ private struct FrameStrip: View {
 
 /// The photo editor's face lines over the video, in step with the frame on screen. The sliders change every face here,
 /// so every face has the selected colour.
-private struct VideoFaceGuides: View {
+private struct VideoFaceGuides: View, Animatable {
     let player: AVPlayer
     let box: LookBox
+    var zoom: CGFloat
+    var pan: CGSize
+
+    /// So the lines glide with the video when it's fitted again or springs back.
+    var animatableData: AnimatablePair<CGFloat, CGSize.AnimatableData> {
+        get { AnimatablePair(zoom, pan.animatableData) }
+        set { zoom = newValue.first; pan.animatableData = newValue.second }
+    }
 
     var body: some View {
         TimelineView(.animation) { tick in
@@ -476,7 +575,9 @@ private struct VideoFaceGuides: View {
                 guard let lines = box.lines(at: player.currentTime().seconds), lines.size.width > 0 else { return }
                 let s = min(area.width / lines.size.width, area.height / lines.size.height)
                 let fw = lines.size.width * s, fh = lines.size.height * s
-                ctx.stroke(FaceGuides.path(lines.curves, (area.width - fw) / 2, (area.height - fh) / 2, fw, fh),
+                // Placed where the zoomed video is, rather than scaled with it, so the lines stay sharp and the same width.
+                ctx.stroke(FaceGuides.path(lines.curves, area.width / 2 - fw * zoom / 2 + pan.width,
+                                           area.height / 2 - fh * zoom / 2 + pan.height, fw * zoom, fh * zoom),
                            with: .color(.faceGuide), style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
             }
         }
