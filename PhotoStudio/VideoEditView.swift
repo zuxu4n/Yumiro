@@ -183,8 +183,8 @@ struct VideoEditView: View {
 
     /// Draws the paused frame again with the new look (a playing video picks it up on the next frame).
     private func refresh() {
-        guard !playing else { return }
-        player.seek(to: player.currentTime(), toleranceBefore: .zero, toleranceAfter: .zero)
+        guard player.rate == 0, let item = player.currentItem else { return }   // the player's own state: iOS can pause it too
+        VideoLook.redraw(item)
     }
 
     private func save() async {

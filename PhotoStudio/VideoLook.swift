@@ -118,6 +118,15 @@ enum VideoLook {
         return c
     }
 
+    /// Draws the paused frame again with the box's newest settings. A seek to the time the player is already at keeps the
+    /// old picture, so the composition is put in again to make it draw; the seek then holds the exact frame.
+    @MainActor static func redraw(_ item: AVPlayerItem) {
+        guard let fresh = item.videoComposition?.mutableCopy() as? AVVideoComposition else { return }
+        let time = item.currentTime()
+        item.videoComposition = fresh
+        item.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
+    }
+
     /// How a track's transform turns its frames, as an image orientation (phone videos are stored sideways).
     static func orientation(_ t: CGAffineTransform) -> CGImagePropertyOrientation {
         let angle = atan2(t.b, t.a) * 180 / .pi
