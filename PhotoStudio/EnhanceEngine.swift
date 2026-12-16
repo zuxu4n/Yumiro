@@ -3,6 +3,8 @@ import CoreGraphics
 
 /// Enhance with Real-ESRGAN general-x4v3 (BSD-3), converted to Core ML at a fixed 512x512 tile (4x out).
 /// It works from the photo's own pixels in tiles and never makes the photo smaller; see `plan`.
+/// Loaded on CPU + GPU: on an iPhone 18 Pro (iOS 27.2.1) the Neural Engine compile never finished, and while it hung
+/// Vision's face detection waited too, so photos stuck on "Opening…".
 final class EnhanceEngine {
     static let shared = EnhanceEngine()
 
@@ -10,9 +12,9 @@ final class EnhanceEngine {
     let overlap = 32
     let scale = 4
     private var model: MLModel?
-    private var neuralEngineModel: MLModel?, gpuModel: MLModel?  // for sharing tiles; loaded on first use
+    private var neuralEngineModel: MLModel?, gpuModel: MLModel?  // for EnhanceBench only
     private let lock = NSLock()  // the launch warm-up and a tap can both ask for the model
-    private let splitLock = NSLock()  // same for the Neural Engine + GPU copies, separately so small photos don't wait
+    private let splitLock = NSLock()  // same for the Neural Engine + GPU copies
 
     func loadIfNeeded() throws -> MLModel {
         lock.lock()
@@ -35,24 +37,11 @@ final class EnhanceEngine {
     }
 
     /// One copy of the model on the Neural Engine and one on the GPU, so runTiles can share the tiles between them.
+    /// Only EnhanceBench uses this: the Neural Engine copy can hang while loading (see above).
     func splitModels() throws -> [MLModel] {
         splitLock.lock()
         defer { splitLock.unlock() }
         return try loadSplit()
-    }
-
-    /// Loads the Neural Engine and GPU copies and runs a blank tile on each, so the first big Enhance doesn't pay for
-    /// setup. Returns (load ms, first-run ms), or nil if they were already loaded.
-    func warmUpSplit() throws -> (load: Double, run: Double)? {
-        splitLock.lock()
-        defer { splitLock.unlock() }
-        guard neuralEngineModel == nil || gpuModel == nil else { return nil }
-        let t0 = CFAbsoluteTimeGetCurrent()
-        let models = try loadSplit()
-        let t1 = CFAbsoluteTimeGetCurrent()
-        let blank = try MLTensors.rgbTensor(from: RGBAImage(width: tile, height: tile), x0: 0, y0: 0, size: tile)
-        for m in models { _ = try m.prediction(from: MLDictionaryFeatureProvider(dictionary: ["input": blank])) }
-        return ((t1 - t0) * 1000, (CFAbsoluteTimeGetCurrent() - t1) * 1000)
     }
 
     private func loadSplit() throws -> [MLModel] {
@@ -87,7 +76,7 @@ final class EnhanceEngine {
     private func load() throws -> MLModel {
         if let model { return model }
         let cfg = MLModelConfiguration()
-        cfg.computeUnits = .all  // fastest for this model in the M1 test (Neural Engine + GPU)
+        cfg.computeUnits = .cpuAndGPU
         guard let url = Bundle.main.url(forResource: "RealESRGANGeneralX4", withExtension: "mlmodelc") else {
             throw EngineError.missingModel("RealESRGANGeneralX4")
         }
@@ -130,9 +119,7 @@ final class EnhanceEngine {
     func enhance(_ photo: RGBAImage, plan: Plan, faces: [FaceGeometry] = [], faceTreatment: FaceTreatment = .smallChanges(limit: 0),
                  sharpen: Float = 0.6, progress: ((Double) -> Void)? = nil) throws -> RGBAImage {
         let d = plan.inputDivisor
-        // Photos big enough to need the half-size copy share their tiles between the Neural Engine and GPU copies
-        // (3.7 s instead of 4.3 s for 12 MP on an iPhone 14 Pro); smaller photos use the single model.
-        let models = d > 1 ? try splitModels() : [try loadIfNeeded()]
+        let models = [try loadIfNeeded()]
         let src = d == 1 ? photo : RGBAImage(cgImage: photo.cgImage(), exactWidth: (photo.width + d - 1) / d,
                                              exactHeight: (photo.height + d - 1) / d)
         var out = try runTiles(src, perPixel: plan.outputScale * d, models: models, progress: progress)

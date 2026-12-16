@@ -45,7 +45,9 @@ final class HairColor {
         guard let url = Bundle.main.url(forResource: "HairSegmenter", withExtension: "mlmodelc") else {
             throw EngineError.missingModel("HairSegmenter")
         }
-        let m = try MLModel(contentsOf: url, configuration: MLModelConfiguration())
+        let cfg = MLModelConfiguration()
+        cfg.computeUnits = .cpuAndGPU  // a Neural Engine compile can hang (see EnhanceEngine)
+        let m = try MLModel(contentsOf: url, configuration: cfg)
         model = m
         return m
     }
