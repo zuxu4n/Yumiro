@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import ImageIO
+import Observation
 
 /// The lines beside each face in one composed frame, in normalised top-left coordinates of a `size` picture.
 struct FaceLines: Equatable {
@@ -14,6 +15,7 @@ final class LookBox: @unchecked Sendable {
     private let lock = NSLock()
     private var _look = LiveLook()
     private var _comparing = false
+    private var _scrubbing = false
     private var _adjust = Adjustments()
     private var _guideView: CGSize?
     private var _lines: [FaceLines] = []   // oldest drawn first
@@ -33,6 +35,12 @@ final class LookBox: @unchecked Sendable {
     var comparing: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _comparing }
         set { lock.lock(); _comparing = newValue; lock.unlock() }
+    }
+
+    /// Whether a finger is moving through the video: faces are then followed quickly, and found afresh once it lets go.
+    var scrubbing: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _scrubbing }
+        set { lock.lock(); _scrubbing = newValue; lock.unlock() }
     }
 
     // MARK: The lines beside each face. The compositor works them out with the frame and the screen draws them over the
@@ -89,6 +97,8 @@ final class LookCompositor: NSObject, AVVideoCompositing {
     private let tracker = LiveFaceTracker()
     private let ci = CIContext(mtlDevice: GPU.shared.device)
     private var lastTime = -Double.infinity   // the last frame its faces were followed in
+    private var scrubbed = false              // the last one was drawn while scrubbing
+    private var hadFaces = false
 
     let sourcePixelBufferAttributes: [String: any Sendable]? = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
     let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [
@@ -115,9 +125,20 @@ final class LookCompositor: NSObject, AVVideoCompositing {
             if plain && guideView == nil { request.finish(withComposedVideoFrame: upright); return }
             let t = request.compositionTime.seconds
             let frame = LiveRenderer.rgba(upright)
-            if t < lastTime || t - lastTime > 1 { tracker.restart(on: frame) }   // the first frame, or a jump
+            let quick = ins.box.scrubbing && lastTime.isFinite
+            if quick {
+                tracker.forgetMotion()
+            } else if scrubbed || t < lastTime || t - lastTime > 1 {
+                tracker.restart(on: frame)   // the first frame, a jump, or the frame a finger stopped on
+            }
+            scrubbed = quick
             lastTime = t
-            let faces = tracker.update(frame, time: t)
+            var faces = tracker.update(frame, time: t)
+            if quick, faces.isEmpty, hadFaces {   // moved too far to follow
+                tracker.restart(on: frame)
+                faces = tracker.update(frame, time: t)
+            }
+            hadFaces = !faces.isEmpty
             if let guideView {
                 // As in the photo editor: they follow the shape sliders, and stay 14 points off the face on screen.
                 let scale = min(guideView.width / CGFloat(w), guideView.height / CGFloat(h))
@@ -135,6 +156,99 @@ final class LookCompositor: NSObject, AVVideoCompositing {
     }
 
     func cancelAllPendingVideoCompositionRequests() {}
+}
+
+/// Takes a player to the newest time asked for. While one seek is under way only the latest request is kept, so the
+/// picture keeps up with a finger instead of working through every place it passed.
+@MainActor final class SeekChaser {
+    private let player: AVPlayer
+    private var target: CMTime?
+    private var seeking = false
+    private var arrived: (() -> Void)?
+    init(_ player: AVPlayer) { self.player = player }
+
+    func seek(to seconds: Double) {
+        arrived = nil
+        target = CMTime(seconds: seconds, preferredTimescale: 6000)
+        next()
+    }
+
+    /// Runs `body` once the last time asked for is reached, at once if it already is.
+    func finish(_ body: @escaping () -> Void) {
+        if seeking { arrived = body } else { body() }
+    }
+
+    private func next() {
+        guard !seeking, let t = target else { return }
+        target = nil
+        seeking = true
+        player.seek(to: t, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.seeking = false
+                if self.target != nil { self.next(); return }
+                let done = self.arrived
+                self.arrived = nil
+                done?()
+            }
+        }
+    }
+}
+
+/// The small frames along the video's strip. On an iPhone 14 Pro half of them never came when they loaded as the video
+/// started playing, probably because the player had the video decoder. So they're asked for before the video plays, the
+/// missing ones are asked for again, and until then a place shows the nearest frame there is.
+@MainActor @Observable final class StripFrames {
+    private(set) var images: [CGImage?] = []
+    private(set) var triedOnce = false   // every frame has been asked for at least once
+    @ObservationIgnored private var lastError = 0
+
+    /// Fetches the frames in these places, handing over each one as it comes.
+    typealias Fetch = @MainActor (_ places: [Int], _ got: (Int, CGImage) -> Void) async -> Void
+
+    func load(_ asset: AVAsset, duration: Double, count: Int) async {
+        let start = Date(), share = duration / Double(count)
+        var firstMissing = 0, passes = 0
+        await load(count: count, pause: 0.3) { places, got in
+            let g = AVAssetImageGenerator(asset: asset)
+            g.appliesPreferredTrackTransform = true
+            g.maximumSize = CGSize(width: 240, height: 240)
+            // Each from the middle of its share of the video, give or take, so a nearby key frame will do.
+            g.requestedTimeToleranceBefore = CMTime(seconds: share / 2, preferredTimescale: 600)
+            g.requestedTimeToleranceAfter = g.requestedTimeToleranceBefore
+            let times = places.map { CMTime(seconds: (Double($0) + 0.5) * share, preferredTimescale: 600) }
+            for await r in g.images(for: times) {
+                do {
+                    let image = try r.image
+                    if let i = times.firstIndex(of: r.requestedTime) { got(places[i], image) }
+                } catch { self.lastError = (error as NSError).code }
+            }
+            passes += 1
+            if passes == 1 { firstMissing = self.missing.count }
+        }
+        CameraController.log(["strip_frames": Double(count), "strip_missing_first": Double(firstMissing), "strip_missing": Double(missing.count),
+                              "strip_passes": Double(passes), "strip_error": Double(lastError), "strip_ms": Date().timeIntervalSince(start) * 1000])
+    }
+
+    /// Asks for every missing frame, then again after a growing pause, up to 8 times.
+    func load(count: Int, pause: Double, fetch: Fetch) async {
+        images = Array(repeating: nil, count: count)
+        triedOnce = false
+        for attempt in 0..<8 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(pause * Double(attempt))) }
+            if Task.isCancelled { return }
+            await fetch(missing) { i, image in images[i] = image }
+            triedOnce = true
+            if missing.isEmpty { return }
+        }
+    }
+
+    var missing: [Int] { images.indices.filter { images[$0] == nil } }
+
+    /// The frame for a place, or the nearest one there is.
+    func image(at i: Int) -> CGImage? {
+        images.indices.filter { images[$0] != nil }.min { abs($0 - i) < abs($1 - i) }.flatMap { images[$0] }
+    }
 }
 
 enum VideoLook {

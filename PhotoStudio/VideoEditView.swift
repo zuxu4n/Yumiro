@@ -31,6 +31,11 @@ struct VideoEditView: View {
     @State private var panel = "Face"      // which controls show: Face or Adjust
     @State private var asset: AVURLAsset?
     @State private var player = AVPlayer()
+    @State private var duration = 0.0      // seconds
+    @State private var scrubTime: Double?  // where the finger is on the frame strip
+    @State private var chaser: SeekChaser?
+    @State private var strip = StripFrames()
+    @State private var stripTask: Task<Void, Never>?
     @State private var composition: AVVideoComposition?
     @State private var compositionTask: Task<Void, Never>?
     @State private var playing = false
@@ -62,7 +67,17 @@ struct VideoEditView: View {
                             .accessibilityHidden(true)
                     }
                 }
-                .overlay(alignment: .bottomLeading) { playButton.padding(Space.m) }
+                .overlay(alignment: .bottomTrailing) { timeLabel.padding(Space.s) }
+            HStack(spacing: Space.s) {
+                playButton
+                if duration > 0 {
+                    FrameStrip(frames: strip, player: player, duration: duration, scrubTime: scrubTime, scrub: scrub, end: endScrub)
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(.secondarySystemBackground)).frame(height: 44)
+                }
+            }
+            .padding(.horizontal, Space.l)
+            .padding(.top, Space.s)
             // The controls grow with the text size and scroll past about half the screen, so the video stays in view.
             ScrollView(.vertical) { controls }
                 .scrollDisabled(controlsHeight <= maxControlsHeight)
@@ -104,6 +119,7 @@ struct VideoEditView: View {
         .task { await load() }
         .onDisappear {
             compositionTask?.cancel()
+            stripTask?.cancel()
             player.pause()
             if let loop { NotificationCenter.default.removeObserver(loop) }
             try? FileManager.default.removeItem(at: movie.url)   // our own temporary copy
@@ -141,6 +157,41 @@ struct VideoEditView: View {
         StudioIconButton(icon: playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play", onPhoto: true) { togglePlay() }
     }
 
+    /// Where the video is and how long it is, over its corner.
+    @ViewBuilder private var timeLabel: some View {
+        if duration > 0 {
+            TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                Text("\(FrameStrip.clock(scrubTime ?? player.currentTime().seconds)) / \(FrameStrip.clock(duration))")
+                    .font(.footnote.monospacedDigit())
+                    .padding(.horizontal, Space.s).frame(height: 26)
+                    .background(.regularMaterial, in: Capsule())
+            }
+            .dynamicTypeSize(.large)   // a label over the picture, one size like the bars
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)   // the frame strip says it
+        }
+    }
+
+    /// Moves to `time` as a finger drags along the frame strip, paused and with the look drawn on each frame it stops at.
+    private func scrub(to time: Double) {
+        if playing || player.rate != 0 { player.pause(); playing = false }
+        box.scrubbing = true
+        scrubTime = time
+        let chaser = self.chaser ?? SeekChaser(player)
+        self.chaser = chaser
+        chaser.seek(to: time)
+    }
+
+    /// The finger let go: the video stays there, and its faces are found afresh on that frame.
+    private func endScrub() {
+        guard box.scrubbing else { return }
+        chaser?.finish {
+            box.scrubbing = false
+            scrubTime = nil
+            refresh()
+        }
+    }
+
     private var controls: some View {
         VStack(spacing: Space.m) {
             ModeTabs(items: ["Face", "Adjust"], selection: $panel, title: { $0 })
@@ -169,11 +220,21 @@ struct VideoEditView: View {
             return
         }
         guard !Task.isCancelled else { return }
+        duration = (try? await asset.load(.duration).seconds).flatMap { $0.isFinite ? $0 : nil } ?? 0
+        if duration > 0 {
+            // The strip's frames come first, as the player can take the video decoder from them; a slow video doesn't wait.
+            let count = max(8, Int(videoArea.width / 44))
+            stripTask = Task { await strip.load(asset, duration: duration, count: count) }
+            let limit = Date().addingTimeInterval(2)
+            while !strip.triedOnce, Date() < limit, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
+            guard !Task.isCancelled else { return }
+        }
         let item = AVPlayerItem(asset: asset)
         item.videoComposition = c
         composition = c
         player.replaceCurrentItem(with: item)
         loop = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { _ in
+            guard !box.scrubbing else { return }
             player.seek(to: .zero)
             player.play()
         }
@@ -256,6 +317,70 @@ struct VideoEditView: View {
         } catch {
             message = "The video couldn't be saved. Tap Save to try again. (\(error.localizedDescription))"
         }
+    }
+}
+
+/// The video as a row of small frames with a marker where it is. Dragging or tapping goes to that moment.
+private struct FrameStrip: View {
+    let frames: StripFrames
+    let player: AVPlayer
+    let duration: Double
+    let scrubTime: Double?
+    var scrub: (Double) -> Void
+    var end: () -> Void
+    @State private var width: CGFloat = 0
+    @GestureState private var dragging = false
+    private let height: CGFloat = 44, marker: CGFloat = 4
+
+    private var last: Double { max(0, duration - 0.05) }   // the very end has no frame to show
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(frames.images.indices, id: \.self) { i in
+                Color(.secondarySystemBackground)
+                    .overlay { if let f = frames.image(at: i) { Image(decorative: f, scale: 1).resizable().scaledToFill() } }
+                    .clipped()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .background(Color(.secondarySystemBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay {
+            TimelineView(.animation) { _ in
+                let now = scrubTime ?? player.currentTime().seconds
+                let at = now.isFinite ? min(1, max(0, now / max(last, 0.001))) : 0
+                Capsule().fill(Color.accentColor)
+                    .overlay(Capsule().stroke(.white, lineWidth: 1.5))
+                    .frame(width: marker, height: height + 4)
+                    .position(x: marker / 2 + at * max(0, width - marker), y: height / 2)
+            }
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0)
+            .updating($dragging) { _, d, _ in d = true }
+            .onChanged { scrub(time(at: $0.location.x)) }
+            .onEnded { _ in end() })
+        .onChange(of: dragging) { _, on in if !on { end() } }   // also when iOS cuts the drag short
+        .accessibilityElement()
+        .accessibilityLabel("Video position")
+        .accessibilityValue("\(Self.clock(scrubTime ?? player.currentTime().seconds)) of \(Self.clock(duration))")
+        .accessibilityAdjustableAction { direction in
+            let step = max(0.5, duration / 20)
+            scrub(min(last, max(0, player.currentTime().seconds + (direction == .increment ? step : -step))))
+            end()
+        }
+    }
+
+    private func time(at x: CGFloat) -> Double {
+        last * min(1, max(0, Double((x - marker / 2) / max(1, width - marker))))
+    }
+
+    /// 0:04, or 1:02:03 for an hour and more.
+    static func clock(_ seconds: Double) -> String {
+        let s = seconds.isFinite ? max(0, Int(seconds)) : 0
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
     }
 }
 

@@ -286,7 +286,7 @@ final class CameraController: NSObject, ObservableObject, AVCaptureVideoDataOutp
 
     private static let logQueue = DispatchQueue(label: "camera-log", qos: .utility)
 
-    private static func log(_ values: [String: Double]) {
+    static func log(_ values: [String: Double]) {
         var entry: [String: Any] = ["at": ISO8601DateFormatter().string(from: Date())]
         for (k, v) in values { entry[k] = (v * 10).rounded() / 10 }
         logQueue.async {

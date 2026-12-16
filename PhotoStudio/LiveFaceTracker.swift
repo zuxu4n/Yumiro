@@ -37,6 +37,11 @@ final class LiveFaceTracker {
             .prefix(maxFaces).map { Tracked(raw: $0.points, depth: $0.depth) }
     }
 
+    /// The next frame is from another moment: follow the faces to it without steadying them against the last one.
+    func forgetMotion() {
+        for i in tracked.indices { tracked[i].filter = OneEuro() }
+    }
+
     /// Every face Vision finds that the mesh could be placed on, in frame pixels.
     private static func find(in img: RGBAImage) -> [(points: [CGPoint], depth: [CGFloat])] {
         let w = CGFloat(img.width), h = CGFloat(img.height)

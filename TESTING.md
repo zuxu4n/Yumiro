@@ -19,6 +19,7 @@ Check these device flows with the converted models installed:
 - On a fresh camera permission prompt, dismiss the camera before responding. Granting permission afterward must not start capture. Open it again and confirm it still works.
 - Pause a video and move Brightness and a Face slider, then hold the video to compare. The paused frame must change each time and stay on the same moment.
 - Open a video with a face. Two cyan lines must follow the face while it plays, stay when it is paused and when it loops, dim while a Face slider or hold to compare is held, go away in Adjust, and never appear in the saved video. Pause, move one Face slider once: the face must change straight away.
+- Drag along a video's frame strip, slowly and fast, to both ends. The picture, time and face lines must keep up, the video must stay paused where the finger lifts, and Play must carry on from there. Try a 4K and a long video, and VoiceOver's swipe up and down on Video position.
 - Change a video's crop and quarter turn rapidly while paused, then save immediately. Preview and export must use the final crop and orientation. Hold to compare, then tap Save with another finger; the exported video must retain its effects.
 - Deny Photos access and try saving a video. The app should report the permission issue without exporting a temporary movie. Retry after granting access in Settings.
 

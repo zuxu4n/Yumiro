@@ -44,6 +44,21 @@ final class VideoLookTests: XCTestCase {
         XCTAssertNil(LookBox(look: box.look, adjust: box.adjust).guideView)
     }
 
+    @MainActor func testStripAsksAgainForFramesItWasRefusedAndNeverShowsAGap() async {
+        func picture(_ w: Int) -> CGImage { RGBAImage(width: w, height: 1).cgImage() }   // the width says which frame it is
+        let strip = StripFrames()
+        var asked: [[Int]] = []
+        await strip.load(count: 8, pause: 0.01) { places, got in
+            asked.append(places)
+            // Refuse the second half twice, as when the player takes the decoder.
+            for i in places where i < 4 || asked.count > 2 { got(i, picture(i + 1)) }
+            if asked.count == 1 { XCTAssertEqual((0..<8).map { strip.image(at: $0)?.width }, [1, 2, 3, 4, 4, 4, 4, 4]) }
+        }
+        XCTAssertEqual(asked, [Array(0..<8), [4, 5, 6, 7], [4, 5, 6, 7]])
+        XCTAssertTrue(strip.missing.isEmpty)
+        XCTAssertEqual((0..<8).map { strip.image(at: $0)?.width }, Array(1...8))
+    }
+
     // MARK: Adjust on a real video
 
     /// A mid-grey video of `seconds` at 30 fps.
