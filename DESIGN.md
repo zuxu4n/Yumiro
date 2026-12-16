@@ -13,7 +13,7 @@ Heal selection update, 2026-10-26: the user requested design-only work for Peopl
 - Work only in `C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-a`, on branch `ui-a`. Use absolute paths for file operations.
 - Remote: `https://github.com/zuxu4n/Yumiro.git`.
 - The user authorized committing to `ui-a` and pushing with `git push origin ui-a`. This supersedes the earlier instruction not to push until told.
-- Never merge into main or push to `main` or `ui-b`. Do not edit `C:/Users/Jason/OneDrive/Desktop/Code/js/photoStudioClaude` (main) or `C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-b` (the other design session).
+- Never merge into main or push to `main`. Do not edit `C:/Users/Jason/OneDrive/Desktop/Code/js/photoStudioClaude` (main).
 - New UI areas follow the established workflow: research with Mobbin, show two editor-context mockups, wait for the user's selection, then implement the approved area only. Do not treat switching a preview carousel as implementation approval.
 - For the Face-wide consistency update, the user explicitly authorized direct implementation using the completed Nose panel, with no new design directions or Mobbin research. This supersedes the proposal/research step for that update only.
 - Early exploration, before the worktree instructions, changed the separate original `C:/Users/Jason/OneDrive/Desktop/Code/js/photoStudio/Yumiro` checkout. It may retain an uncommitted duplicate Focus rail edit; its status was not rechecked for this handoff. It is not the design A worktree. No edits were made to `photoStudioClaude`.

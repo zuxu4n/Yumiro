@@ -63,4 +63,4 @@ The shared scheme runs Release with the debugger off: so it runs at full speed o
 
 See [TESTING.md](TESTING.md) for regression tests and device checks.
 
-To try two designs side by side, `tools/install_variant.sh a` builds the branch `ui-a` and installs it as its own app, "Yumiro A" (and `b` makes "Yumiro B"), so the variants don't replace each other on the phone.
+`tools/install_variant.sh a` builds the branch `ui-a` and installs it as its own app, "Yumiro A", so it doesn't replace the main app on the phone.
