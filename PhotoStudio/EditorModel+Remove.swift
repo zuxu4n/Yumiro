@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// How a tap or drag on the photo works in the Heal tab.
+/// How a tap or drag on the photo works in the Remove tool.
 enum HealMode: String, CaseIterable, Identifiable {
     case spot = "Spot", people = "People", brush = "Brush", erase = "Erase"
     var id: String { rawValue }
@@ -8,7 +8,7 @@ enum HealMode: String, CaseIterable, Identifiable {
     var selects: Bool { self != .spot }
 }
 
-/// Heal › People, Brush and Erase: pick a whole person (tap), paint anything else, fix it with the eraser, add the
+/// Remove › People, Brush and Erase: pick a whole person (tap), paint anything else, fix it with the eraser, add the
 /// shadow, then remove it all at once with LaMa near full resolution (ObjectRemoval).
 extension EditorModel {
     var selectionTint: Bool { tool == .heal && healMode.selects }

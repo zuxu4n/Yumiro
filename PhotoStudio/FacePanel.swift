@@ -14,7 +14,7 @@ struct FacePanel<PositionRow: View>: View {
     let canResetAll: Bool
     let resetAll: () -> Void
     let editing: (Bool) -> Void                      // brackets every change
-    @ViewBuilder var positionRow: () -> PositionRow  // Position has an oval on the picture instead of a slider
+    @ViewBuilder var positionRow: () -> PositionRow  // Face › Turn has an oval on the picture instead of a slider
 
     private func options(_ a: FaceArea) -> [String] { a.subtabs.filter { a.feature($0).map(offers) ?? false } }
     private var subtab: String { subtabs[area] ?? options(area)[0] }
@@ -104,7 +104,7 @@ struct FacePanel<PositionRow: View>: View {
 }
 
 extension FacePanel where PositionRow == EmptyView {
-    /// Without Position, for a picture that has no oval to drag.
+    /// Without Turn, for a picture that has no oval to drag.
     init(area: Binding<FaceArea>, subtabs: Binding<[FaceArea: String]>, value: @escaping (FaceFeature) -> Binding<Float>,
          edited: @escaping (FaceFeature) -> Bool, whichFace: String?, canResetAll: Bool, resetAll: @escaping () -> Void, editing: @escaping (Bool) -> Void) {
         self.init(area: area, subtabs: subtabs, offers: { $0 != .position }, value: value, edited: edited, whichFace: whichFace,
@@ -112,7 +112,7 @@ extension FacePanel where PositionRow == EmptyView {
     }
 }
 
-// MARK: Parts, also used by Retouch, Body, Warp and Heal
+// MARK: Parts, also used by Retouch, Makeup, Body, Warp and Remove
 
 /// Shared geometry for the approved Face, Warp and Spot controls. Reset targets use the top bar's 44 pt size.
 enum FaceControlLayout {
@@ -366,67 +366,29 @@ struct FaceNavigationRail<Content: View>: View {
 
 // MARK: What the Face tool has
 
-/// The Face tab's main tabs and their subtabs.
+/// The Face tab's main tabs and their subtabs. Every slider is in one place only, under its `title`.
 enum FaceArea: String, CaseIterable, Identifiable {
-    case face = "Face", head = "Head", jaw = "Jaw", nose = "Nose", eyes = "Eyes", lips = "Lips", eyebrows = "Eyebrows", forehead = "Forehead"
+    case face = "Face", jaw = "Jaw", nose = "Nose", eyes = "Eyes", mouth = "Mouth", eyebrows = "Eyebrows"
     var id: String { rawValue }
 
-    var subtabs: [String] {
+    var features: [FaceFeature] {
         switch self {
-        case .face: return ["Size", "Width", "Smile", "Position", "Perspective", "Smirk"]
-        case .head: return ["Size", "Width", "Height"]
-        case .jaw: return ["Jaw", "Jawline", "Chin", "Size", "Define", "Length"]
-        case .nose: return ["Size", "Width", "Narrow", "Lift", "Tip"]
-        case .eyes: return ["Size", "Width", "Height", "Tilt", "Distance"]
-        case .lips: return ["Size", "Height", "Width"]
-        case .eyebrows: return ["Thick", "Lift", "Shape", "Tilt", "Raise"]
-        case .forehead: return ["Height"]
+        case .face: return [.size, .width, .headHeight, .forehead, .position, .perspective]
+        case .jaw: return [.jaw, .slim, .chin, .jawSize, .define, .jawLength]
+        case .nose: return [.noseSize, .noseWidth, .nose, .noseLift, .noseTip]
+        case .eyes: return [.eyes, .eyeWidth, .eyeHeight, .eyeTilt, .eyeDistance]
+        case .mouth: return [.lipSize, .lipWidth, .lips, .smile, .smirk]
+        case .eyebrows: return [.browRaise, .browThick, .browShape, .browLift, .browTilt]
         }
     }
+
+    var subtabs: [String] { features.map(\.title) }
 
     /// The slider each subtab drives.
-    func feature(_ sub: String) -> FaceFeature? {
-        switch (self, sub) {
-        case (.face, "Size"): return .size
-        case (.face, "Width"): return .width
-        case (.face, "Smile"): return .smile
-        case (.face, "Position"): return .position
-        case (.face, "Perspective"): return .perspective
-        case (.face, "Smirk"): return .smirk
-        case (.head, "Size"): return .size
-        case (.head, "Width"): return .width
-        case (.head, "Height"): return .headHeight
-        case (.jaw, "Jaw"): return .jaw
-        case (.jaw, "Jawline"): return .slim
-        case (.jaw, "Chin"): return .chin
-        case (.jaw, "Size"): return .jawSize
-        case (.jaw, "Define"): return .define
-        case (.jaw, "Length"): return .jawLength
-        case (.nose, "Size"): return .noseSize
-        case (.nose, "Width"): return .noseWidth
-        case (.nose, "Narrow"): return .nose
-        case (.nose, "Lift"): return .noseLift
-        case (.nose, "Tip"): return .noseTip
-        case (.eyes, "Size"): return .eyes
-        case (.eyes, "Width"): return .eyeWidth
-        case (.eyes, "Height"): return .eyeHeight
-        case (.eyes, "Tilt"): return .eyeTilt
-        case (.eyes, "Distance"): return .eyeDistance
-        case (.lips, "Size"): return .lipSize
-        case (.lips, "Height"): return .lips
-        case (.lips, "Width"): return .lipWidth
-        case (.eyebrows, "Thick"): return .browThick
-        case (.eyebrows, "Lift"): return .browLift
-        case (.eyebrows, "Shape"): return .browShape
-        case (.eyebrows, "Tilt"): return .browTilt
-        case (.eyebrows, "Raise"): return .browRaise
-        case (.forehead, "Height"): return .forehead
-        default: return nil
-        }
-    }
+    func feature(_ sub: String) -> FaceFeature? { features.first { $0.title == sub } }
 }
 
-/// The Face tab's sliders. Jawline and Eyes use Apple Vision's landmarks; the rest use MediaPipe's face mesh.
+/// The Face tab's sliders. Jaw › Slim and Eyes › Size use Apple Vision's landmarks; the rest use MediaPipe's face mesh.
 enum FaceFeature: String, CaseIterable, Identifiable {
     case slim = "Slim", size = "Size", width = "Width", headHeight = "Head height", position = "Position", perspective = "Perspective", eyes = "Eyes", eyeWidth = "Eye width", eyeHeight = "Eye height",
          eyeTilt = "Eye tilt", eyeDistance = "Eye distance", nose = "Nose",
@@ -445,7 +407,7 @@ enum FaceFeature: String, CaseIterable, Identifiable {
         case .width: return \.width
         case .headHeight: return \.headHeight
         case .perspective: return \.perspective
-        case .position: return \.positionX   // Position has an oval on the photo instead of a slider
+        case .position: return \.positionX   // Turn has an oval on the photo instead of a slider
         case .eyes: return \.eyes
         case .eyeWidth: return \.eyeWidth
         case .eyeHeight: return \.eyeHeight
@@ -515,30 +477,30 @@ enum FaceFeature: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .slim: return "Jawline"
+        case .slim: return "Slim"
         case .jawSize: return "Size"
         case .jawLength: return "Length"
-        case .lips: return "Height"
+        case .lips: return "Fullness"
         case .lipSize: return "Size"
         case .lipWidth: return "Width"
-        case .browThick: return "Thick"
-        case .browLift: return "Lift"
-        case .browShape: return "Shape"
+        case .browThick: return "Thickness"
+        case .browLift: return "Tail"
+        case .browShape: return "Arch"
         case .browTilt: return "Tilt"
-        case .browRaise: return "Raise"
-        case .forehead: return "Height"
+        case .browRaise: return "Position"
+        case .position: return "Turn"
         case .headHeight: return "Height"
         case .eyes: return "Size"
         case .eyeWidth: return "Width"
         case .eyeHeight: return "Height"
         case .eyeTilt: return "Tilt"
         case .eyeDistance: return "Distance"
-        case .nose: return "Narrow"
+        case .nose: return "Bridge"
         case .noseSize: return "Size"
         case .noseWidth: return "Width"
         case .noseLift: return "Lift"
         case .noseTip: return "Tip"
-        case .jaw: return "Jaw"
+        case .jaw: return "Width"
         default: return rawValue
         }
     }
@@ -608,7 +570,7 @@ enum FaceFeature: String, CaseIterable, Identifiable {
         case .browRaise, .forehead: return ("Lower", "Higher")
         case .smile: return ("Original", "More smile")
         case .smirk: return ("Left corner", "Right corner")
-        case .position: return ("", "")   // Position keeps its canvas control, not a slider.
+        case .position: return ("", "")   // Turn keeps its canvas control, not a slider.
         }
     }
 

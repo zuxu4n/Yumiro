@@ -2,7 +2,7 @@ import SwiftUI
 import Photos
 
 enum Tool: String, CaseIterable, Identifiable {
-    case enhance = "Enhance", smooth = "Smooth", retouch = "Retouch", blur = "Background", heal = "Heal", face = "Face", body = "Body", reshape = "Warp", adjust = "Adjust"
+    case enhance = "Enhance", smooth = "Smooth", retouch = "Retouch", makeup = "Makeup", blur = "Background", heal = "Remove", face = "Face", body = "Body", reshape = "Warp", adjust = "Adjust"
     var id: String { rawValue }
 }
 
@@ -19,7 +19,7 @@ final class EditorModel: ObservableObject {
     @Published var adjustTool: AdjustTool = .crop   // the tool picked inside Adjust; Crop shows the whole picture with its frame on top
     private var autoTone: AutoTone?   // Adjust › Auto's change for this photo, found from the preview when first needed
     @Published var smooth: Float = 0
-    @Published var slim: Float = 0          // Jawline; every Face slider shows the selected face's values
+    @Published var slim: Float = 0          // Jaw › Slim; every Face slider shows the selected face's values
     @Published var eyes: Float = 0
     @Published var eyeWidth: Float = 0
     @Published var eyeHeight: Float = 0
@@ -34,7 +34,7 @@ final class EditorModel: ObservableObject {
     @Published var width: Float = 0
     @Published var headHeight: Float = 0
     @Published var perspective: Float = 0
-    @Published var positionX: Float = 0     // Position: the oval's place across and down the face, in half-widths and half-heights
+    @Published var positionX: Float = 0     // Face › Turn: the oval's place across and down the face, in half-widths and half-heights
     @Published var positionY: Float = 0
     @Published var jaw: Float = 0
     @Published var chin: Float = 0
@@ -58,11 +58,11 @@ final class EditorModel: ObservableObject {
     @Published var blemish: Float = 0       // Retouch › Skin: Blemishes, Wrinkles and Under eyes (SkinRepair)
     @Published var wrinkles: Float = 0
     @Published var underEyes: Float = 0
-    @Published var makeupLips: Float = 0    // Retouch › Makeup
+    @Published var makeupLips: Float = 0    // Makeup, stored with the face's Retouch values
     @Published var makeupBlush: Float = 0
     @Published var makeupBrows: Float = 0
     @Published var makeupLiner: Float = 0
-    @Published var linerStyle: LinerStyle = .winged   // Retouch › Liner's look on the selected face
+    @Published var linerStyle: LinerStyle = .winged   // Makeup › Eyeliner's look on the selected face
     @Published var hairShade: HairShade = .brown   // Retouch › Hair: the colour, and how far the hair goes to it
     @Published var hairAmount: Float = 0
     /// The hair on the photo (HairColor.side square, over the whole photo), found the first time Hair is used.
@@ -122,7 +122,7 @@ final class EditorModel: ObservableObject {
     let enhanceStrengthDefault: Float = 0.7
     private var strengthDrag: (base: RGBAImage, enhanced: RGBAImage, start: Float)?  // preview-size copies while dragging
     var healsSinceEnhance: [HealRecord] = []  // replayed on `unenhanced` when Enhance goes off
-    // Heal › People, Brush and Erase: the area picked to remove, on the preview (see EditorModel+Remove.swift).
+    // Remove › People, Brush and Erase: the area picked to remove, on the preview (see EditorModel+Remove.swift).
     @Published var healMode: HealMode = .spot
     @Published var selectionOverlay: UIImage?
     @Published var hasSelection = false
@@ -212,7 +212,7 @@ final class EditorModel: ObservableObject {
         showRetouch(v.retouch)
     }
 
-    /// The Retouch sliders as the selected face's values.
+    /// The Retouch and Makeup sliders as the selected face's values.
     private var retouchValues: FaceRetouch {
         FaceRetouch(teeth: teeth, eyes: brightEyes, tone: tone, blemish: blemish, wrinkles: wrinkles, underEyes: underEyes,
                     lips: makeupLips, blush: makeupBlush, brows: makeupBrows, liner: makeupLiner, linerStyle: linerStyle.rawValue)
@@ -226,9 +226,12 @@ final class EditorModel: ObservableObject {
     }
 
     /// Whether any Retouch slider is moved on the selected face.
-    var retouchMoved: Bool { !retouchValues.isOff || hairAmount > 0.001 }
+    var retouchMoved: Bool { !retouchValues.withoutMakeup.isOff || hairAmount > 0.001 }
 
-    /// Picks the selected face's Liner look (one undo step).
+    /// Whether any Makeup slider is moved on the selected face.
+    var makeupMoved: Bool { retouchValues.usesMakeup }
+
+    /// Picks the selected face's Eyeliner look (one undo step).
     func setLinerStyle(_ style: LinerStyle) {
         guard style != linerStyle else { return }
         sliderEditing(true)
@@ -246,11 +249,19 @@ final class EditorModel: ObservableObject {
         renderPreview()
     }
 
-    /// Puts every Retouch slider on the selected face back to zero (one undo step). Its Face values stay.
+    /// Puts every Retouch slider on the selected face back to zero (one undo step). Its Makeup and Face values stay.
     func resetRetouch() {
         sliderEditing(true)
-        showRetouch(FaceRetouch())
+        showRetouch(retouchValues.onlyMakeup)
         hairAmount = 0
+        sliderEditing(false)
+        renderPreview()
+    }
+
+    /// Takes the selected face's makeup off (one undo step). Its Retouch and Face values stay.
+    func resetMakeup() {
+        sliderEditing(true)
+        showRetouch(retouchValues.withoutMakeup)
         sliderEditing(false)
         renderPreview()
     }
@@ -359,14 +370,14 @@ final class EditorModel: ObservableObject {
 
     var selectedHasPushes: Bool { selectedFace.map { $0 < shapes.count && !shapes[$0].pushes.isEmpty } ?? false }
 
-    // MARK: Position (drag an oval around the head to turn it)
+    // MARK: Face › Turn (drag an oval around the head to turn it)
 
     private var positionDrag: (face: Int, start: SIMD2<Float>)?   // the face and the oval's place when the drag began
 
     /// How far out the oval can go, in half-widths and half-heights of the face (1 = on the outline).
     let positionReach: Float = 1.7
 
-    /// The Position oval on the selected face: its centre in normalised photo coordinates (0...1), its long and short
+    /// The Turn oval on the selected face: its centre in normalised photo coordinates (0...1), its long and short
     /// radii (fractions of the photo's width) and the direction of its short axis (radians, y down). It's drawn like a
     /// disc on the surface of the head facing out from its middle: round in the middle of the face, flatter towards
     /// the outline and beyond, with the short axis pointing at the middle. Nil when the face has no mesh.
@@ -382,7 +393,7 @@ final class EditorModel: ObservableObject {
                 CGFloat(atan2(offset.y, offset.x)))
     }
 
-    /// Starts moving the selected face's Position oval: a drag anywhere moves it (a tap on another face picks that
+    /// Starts moving the selected face's Turn oval: a drag anywhere moves it (a tap on another face picks that
     /// face). Returns false when there's nothing to move, so the drag can pan instead.
     func beginPosition() -> Bool {
         guard busy == nil, positionDrag == nil, let i = selectedFace, i < faces.count, !faces[i].mesh.isEmpty else { return false }
@@ -747,12 +758,12 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    // MARK: Heal (LaMa, destructive)
+    // MARK: Remove › Spot (LaMa, destructive)
 
     /// `point` is in preview pixel coordinates.
     func heal(at point: CGPoint) async {
         guard busy == nil, var img = working, let prev = preview else { return }
-        busy = "Healing…"
+        busy = "Removing…"
         defer { busy = nil }
         let center = CGPoint(x: point.x / CGFloat(prev.width), y: point.y / CGFloat(prev.height))
         let brushFraction = Double(brush)
@@ -1130,7 +1141,7 @@ final class EditorModel: ObservableObject {
         return autoTone
     }
 
-    /// Whether any Face slider (Position included) is moved on the selected face.
+    /// Whether any Face slider (Turn included) is moved on the selected face.
     var faceSlidersMoved: Bool {
         var v = sliderShape(keeping: FaceShape())
         v.retouch = FaceRetouch()

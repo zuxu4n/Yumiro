@@ -49,6 +49,16 @@ final class VideoLookTests: XCTestCase {
         XCTAssertNil(LookBox(looks: box.looks, adjust: box.adjust).guideView)
     }
 
+    func testEveryFaceSliderIsInOnePlaceWithItsOwnName() {
+        XCTAssertEqual(FaceArea.allCases.map(\.rawValue), ["Face", "Jaw", "Nose", "Eyes", "Mouth", "Eyebrows"])
+        let shown = FaceArea.allCases.flatMap(\.features)
+        XCTAssertEqual(shown.count, FaceFeature.allCases.count)
+        XCTAssertEqual(Set(shown), Set(FaceFeature.allCases))
+        for a in FaceArea.allCases {
+            XCTAssertEqual(Set(a.subtabs).count, a.subtabs.count, "\(a.rawValue) has two sliders with one name")
+        }
+    }
+
     /// The photo and video editors share the Face panel but keep the values in different places.
     @MainActor func testEveryFaceSliderMeansTheSameOnPhotosAndVideos() {
         for a in FaceArea.allCases {

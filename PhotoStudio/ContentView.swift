@@ -19,15 +19,16 @@ struct ContentView: View {
     @State private var canvasZoom = CanvasZoom()
     private var zoom: CGFloat { canvasZoom.zoom }
     private var pan: CGSize { canvasZoom.pan }
-    @State private var brushRing = false       // show the Heal brush size while its slider moves
+    @State private var brushRing = false       // show the Remove brush size while its slider moves
     @State private var area: FaceArea = .face          // the Face main tab shown
     @State private var subtabs: [FaceArea: String] = [:]  // the subtab picked in each main tab
-    @State private var retouchArea: RetouchArea = .skin   // Retouch's category shown, and its picked option in each
+    @State private var retouchArea: RetouchArea = .skin   // Retouch's and Makeup's category shown, and the picked option in each
+    @State private var makeupArea: RetouchArea = .lipstick
     @State private var retouchSubtabs: [RetouchArea: String] = [:]
     @State private var bodyOption: BodyOption = .waist   // the Body slider shown
     @State private var reshapeDrag: Bool?      // Reshape on: nil until the finger moves, then true (pushing a face) or false (panning)
-    @State private var positionDrag: Bool?     // Position shown: nil until the finger moves, then true (moving the oval) or false (panning)
-    @State private var paintDrag: Bool?        // Heal › Brush or Erase: nil until the finger moves, then true (painting) or false (panning)
+    @State private var positionDrag: Bool?     // Face › Turn shown: nil until the finger moves, then true (moving the oval) or false (panning)
+    @State private var paintDrag: Bool?        // Remove › Brush or Erase: nil until the finger moves, then true (painting) or false (panning)
     @State private var cropDrag: (frame: CGRect, handle: CropHandle)?   // Adjust › Crop: the frame when a finger took hold of it, and where
     @State private var panelHeight: CGFloat = 184   // the tool panel's own height, measured
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -133,7 +134,7 @@ struct ContentView: View {
         return ScrollView(.vertical) {
             toolPanel
                 .padding(.horizontal, Space.l)
-                .padding(.top, [.face, .reshape, .retouch, .body].contains(model.tool) ? Space.s : Space.m)
+                .padding(.top, [.face, .reshape, .retouch, .makeup, .body].contains(model.tool) ? Space.s : Space.m)
                 .padding(.bottom, Space.m)
                 .frame(maxWidth: .infinity, minHeight: 184, alignment: .center)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
@@ -246,7 +247,7 @@ struct ContentView: View {
                             if model.blurTint, !comparing, let sel = model.blurOverlay {
                                 Image(uiImage: sel).resizable().scaledToFit().allowsHitTesting(false)
                             }
-                            if model.tool == .face || model.tool == .reshape || (model.tool == .retouch && model.faceCount > 1), model.display != nil {
+                            if model.tool == .face || model.tool == .reshape || ([.retouch, .makeup].contains(model.tool) && model.faceCount > 1), model.display != nil {
                                 FaceGuides(model: model, zoom: zoom)
                                     .opacity(sliding || touching || comparing || model.busy != nil ? 0.3 : 1)  // dim, don't hide, while adjusting
                                     .animation(.easeInOut(duration: sliding || touching ? 0.15 : 0.35), value: sliding || touching || comparing)
@@ -312,14 +313,14 @@ struct ContentView: View {
                             model.paint(to: p, erase: model.healMode == .erase, finished: true)
                         }
                     case .blur where model.blurMode.paints: model.paintBlur(to: p, finished: true)
-                    case .face, .reshape, .retouch: model.selectFace(at: p)
+                    case .face, .reshape, .retouch, .makeup: model.selectFace(at: p)
                     default: break
                     }
                 }
                 .onLongPressGesture(minimumDuration: 0.15, maximumDistance: 30, pressing: { pressing in
                     // While zoomed a one-finger drag pans, so holding the photo doesn't compare (the Compare button still does).
                     // With Reshape on, holding a face is the start of a push, so only the Compare button compares.
-                    // With Position shown, holding the photo is the start of moving the oval.
+                    // With Turn shown, holding the photo is the start of moving the oval.
                     if model.tool != .heal, !reshapeOn, !positionOn, !paintOn, !cropOn { comparing = pressing && zoom <= 1.01 && !canvasZoom.pinching }
                 }, perform: {})
                 .simultaneousGesture(DragGesture(minimumDistance: 0)
@@ -474,7 +475,7 @@ struct ContentView: View {
     private var reshapeOn: Bool { model.tool == .reshape }
     /// Adjust › Crop with a shape picked: a one-finger drag moves the frame (two fingers pinch and move around).
     private var cropOn: Bool { model.tool == .adjust && model.adjustTool == .crop && model.adjust.crop != .original }
-    /// Heal › Brush or Erase: a one-finger drag paints the selection (two fingers pinch and move around).
+    /// Remove › Brush or Erase: a one-finger drag paints the selection (two fingers pinch and move around).
     /// Blur › Brush or Erase works the same way on the people kept sharp.
     private var paintOn: Bool { (model.tool == .heal && (model.healMode == .brush || model.healMode == .erase)) || model.blurTint }
 
@@ -485,7 +486,7 @@ struct ContentView: View {
     private func endPaint() {
         if model.tool == .blur { model.endBlurStroke() } else { model.endStroke() }
     }
-    /// The Face › Position oval is on the photo: a one-finger drag anywhere on the canvas moves it (instead of panning).
+    /// The Face › Turn oval is on the photo: a one-finger drag anywhere on the canvas moves it (instead of panning).
     private var positionOn: Bool { model.tool == .face && feature == .position && model.selectedHasMesh }
 
     /// Maps a tap in the view to preview pixel coordinates, undoing the zoom and pan first (the image is aspect-fit).
@@ -578,6 +579,7 @@ struct ContentView: View {
         case .enhance: return model.enhanceOn
         case .smooth: return model.smooth > 0.001
         case .retouch: return model.retouchMoved
+        case .makeup: return model.makeupMoved
         case .blur: return model.blur > 0.001 || model.background != .off
         case .heal: return false
         case .face: return model.faceSlidersMoved
@@ -621,7 +623,9 @@ struct ContentView: View {
             case .smooth:
                 smoothPanel
             case .retouch:
-                retouchPanel
+                retouchPanel(RetouchArea.retouch, $retouchArea)
+            case .makeup:
+                retouchPanel(RetouchArea.makeup, $makeupArea)
             case .body:
                 bodyPanel
             case .blur:
@@ -758,7 +762,7 @@ struct ContentView: View {
         }
     }
 
-    /// Position keeps its canvas oval and existing two-axis reset, with the same row geometry as the sliders.
+    /// Turn keeps its canvas oval and existing two-axis reset, with the same row geometry as the sliders.
     private var positionRow: some View {
         let unavailable = model.busy != nil || !model.selectedHasMesh
 
@@ -767,7 +771,7 @@ struct ContentView: View {
                 .font(.subheadline)
                 .foregroundStyle(unavailable ? Color(.tertiaryLabel) : Color.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            AdjustmentResetControl(label: "Reset Position", disabled: !model.positionMoved || unavailable,
+            AdjustmentResetControl(label: "Reset Turn", disabled: !model.positionMoved || unavailable,
                                    hint: "Returns the oval to the center") { model.resetPosition() }
         }
         .frame(minHeight: FaceControlLayout.rowHeight)
@@ -877,7 +881,7 @@ struct ContentView: View {
                     .disabled(unavailable)
                     .accessibilityLabel("Brush size")
                     .accessibilityValue(valueLabel + (edited ? "" : ", default"))
-                    .accessibilityHint("Left: smaller. Right: larger. Default is 28. Tap a spot to heal. Pinch to zoom.")
+                    .accessibilityHint("Left: smaller. Right: larger. Default is 28. Tap a spot to remove it. Pinch to zoom.")
 
                     AdjustmentValueBadge(label: valueLabel, edited: edited, unavailable: unavailable)
                 }
@@ -896,14 +900,14 @@ struct ContentView: View {
                         .opacity(unavailable ? 0 : 1)
                         .accessibilityHidden(true)
 
-                        HintText(unavailable ? "Available when processing finishes." : "Tap a spot to heal. Pinch to zoom.")
+                        HintText(unavailable ? "Available when processing finishes." : "Tap a spot to remove it. Pinch to zoom.")
                             .frame(minHeight: 18, alignment: .leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     AdjustmentResetControl(label: "Reset brush size",
                                            disabled: abs(model.brush - reset) < 0.001 || unavailable,
-                                           hint: "Returns brush size to 28. Keeps healed spots.") {
+                                           hint: "Returns brush size to 28. Spots already removed stay removed.") {
                         model.brush = reset
                     }
                     .frame(minWidth: FaceControlLayout.valueWidth)
@@ -1015,36 +1019,37 @@ struct ContentView: View {
         }
     }
 
-    // MARK: Retouch
+    // MARK: Retouch and Makeup
 
-    /// Retouch reuses Face's stacked rails and focused slider: a category, its options, one slider.
-    private var retouchPanel: some View {
-        let sub = retouchArea == .hair ? model.hairShade.rawValue
-            : retouchArea == .liner ? model.linerStyle.name : retouchSubtabs[retouchArea] ?? retouchArea.subtabs[0]
+    /// Retouch and Makeup reuse Face's stacked rails and focused slider: a category, its options, one slider.
+    private func retouchPanel(_ areas: [RetouchArea], _ shown: Binding<RetouchArea>) -> some View {
+        let area = shown.wrappedValue
+        let sub = area == .hair ? model.hairShade.rawValue
+            : area == .eyeliner ? model.linerStyle.name : retouchSubtabs[area] ?? area.subtabs[0]
         return VStack(alignment: .leading, spacing: 0) {
             ScrollViewReader { proxy in
                 FaceNavigationRail {
                     HStack(spacing: Space.xs) {
-                        ForEach(RetouchArea.allCases) { a in
-                            FaceNavigationButton(title: a.rawValue, selected: a == retouchArea, edited: retouchChanged(a), category: true) {
-                                withMovement { retouchArea = a }
+                        ForEach(areas) { a in
+                            FaceNavigationButton(title: a.rawValue, selected: a == area, edited: retouchChanged(a), category: true) {
+                                withMovement { shown.wrappedValue = a }
                             }
                             .id(a)
                         }
                     }
                 }
-                .onAppear { proxy.scrollTo(retouchArea, anchor: .center) }
-                .onChange(of: retouchArea) { _, a in withMovement { proxy.scrollTo(a, anchor: .center) } }
+                .onAppear { proxy.scrollTo(area, anchor: .center) }
+                .onChange(of: area) { _, a in withMovement { proxy.scrollTo(a, anchor: .center) } }
             }
-            .sensoryFeedback(.selection, trigger: retouchArea)
+            .sensoryFeedback(.selection, trigger: area)
             ScrollViewReader { proxy in
                 FaceNavigationRail {
                     HStack(spacing: Space.xs) {
-                        ForEach(retouchArea.subtabs, id: \.self) { option in
-                            FaceNavigationButton(title: option, selected: option == sub, edited: retouchChanged(retouchArea, option), category: false) {
-                                retouchSubtabs[retouchArea] = option
-                                if retouchArea == .hair, let shade = HairShade(rawValue: option) { model.setHairShade(shade) }
-                                if retouchArea == .liner, let style = LinerStyle.allCases.first(where: { $0.name == option }) { model.setLinerStyle(style) }
+                        ForEach(area.subtabs, id: \.self) { option in
+                            FaceNavigationButton(title: option, selected: option == sub, edited: retouchChanged(area, option), category: false) {
+                                retouchSubtabs[area] = option
+                                if area == .hair, let shade = HairShade(rawValue: option) { model.setHairShade(shade) }
+                                if area == .eyeliner, let style = LinerStyle.allCases.first(where: { $0.name == option }) { model.setLinerStyle(style) }
                             }
                             .id(option)
                         }
@@ -1052,24 +1057,25 @@ struct ContentView: View {
                 }
                 .onAppear { proxy.scrollTo(sub, anchor: .center) }
                 .onChange(of: sub) { _, o in withMovement { proxy.scrollTo(o, anchor: .center) } }
-                .id(retouchArea)
+                .id(area)
             }
             .sensoryFeedback(.selection, trigger: sub)
-            if let f = retouchArea.feature(sub) {
-                focusedRetouchControls(f, category: retouchArea)
+            if let f = area.feature(sub) {
+                focusedRetouchControls(f, category: area)
             }
         }
-        .onChange(of: retouchArea) { _, a in if a == .hair { model.findHair() } }
+        .onChange(of: area) { _, a in if a == .hair { model.findHair() } }
     }
 
     private func retouchChanged(_ a: RetouchArea, _ sub: String? = nil) -> Bool {
         if a == .hair { return model.hairAmount > 0.001 && (sub == nil || sub == model.hairShade.rawValue) }
-        if a == .liner { return model.makeupLiner > 0.001 && (sub == nil || sub == model.linerStyle.name) }
+        if a == .eyeliner { return model.makeupLiner > 0.001 && (sub == nil || sub == model.linerStyle.name) }
         return (sub.map { [$0] } ?? a.subtabs).contains { o in a.feature(o).map { abs(model[keyPath: $0.value]) > 0.001 } ?? false }
     }
 
     /// The same row as Face's one-way sliders (Smile, Define): slider, value badge and reset, then the footer.
     private func focusedRetouchControls(_ f: RetouchFeature, category: RetouchArea) -> some View {
+        let makeup = RetouchArea.makeup.contains(category)
         let value = model[keyPath: f.value]
         let edited = abs(value) > 0.001
         let unavailable = model.busy != nil || (f == .hair ? model.hairFound == false : model.faceCount == 0)
@@ -1132,10 +1138,10 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                PanelTextButton(title: "Reset all") { model.resetRetouch() }
-                    .disabled(!model.retouchMoved || model.busy != nil)
+                PanelTextButton(title: "Reset all") { if makeup { model.resetMakeup() } else { model.resetRetouch() } }
+                    .disabled(!(makeup ? model.makeupMoved : model.retouchMoved) || model.busy != nil)
                     .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : FaceControlLayout.accessoryWidth, alignment: .trailing)
-                    .accessibilityHint("Returns every Retouch adjustment on this face, and the hair colour, to zero")
+                    .accessibilityHint(makeup ? "Takes all the makeup off this face" : "Returns every Retouch adjustment on this face, and the hair colour, to zero")
             }
             .frame(minHeight: FaceControlLayout.footerHeight)
         }
@@ -1365,13 +1371,14 @@ struct ContentView: View {
 
 extension Tool {
     /// The tool bar's groups: fix and frame the photo, beauty, then remove and replace.
-    static let groups: [[Tool]] = [[.enhance, .adjust], [.smooth, .retouch, .face, .body, .reshape], [.heal, .blur]]
+    static let groups: [[Tool]] = [[.enhance, .adjust], [.smooth, .retouch, .makeup, .face, .body, .reshape], [.heal, .blur]]
 
     var icon: String {
         switch self {
         case .enhance: return "sparkles"
         case .smooth: return "drop"
         case .retouch: return "wand.and.stars"
+        case .makeup: return "paintbrush.pointed"
         case .blur: return "person.and.background.dotted"
         case .heal: return "bandage"
         case .face: return "face.smiling"
@@ -1387,6 +1394,7 @@ extension Tool {
         case .enhance: return "Sharper detail"
         case .smooth: return "Soft, even skin"
         case .retouch: return "Skin, teeth, eyes"
+        case .makeup: return "Lipstick and blush"
         case .blur: return "Blur or remove"
         case .heal: return "Spots and people"
         case .face: return "Reshape features"
@@ -1438,19 +1446,26 @@ private enum BodyOption: String, CaseIterable, Identifiable {
     }
 }
 
-/// Retouch's categories and their options. Each option is one of the selected face's colour changes.
+/// Retouch's and Makeup's categories and their options. Each option is one of the selected face's colour changes.
 private enum RetouchArea: String, CaseIterable, Identifiable {
-    case skin = "Skin", teeth = "Teeth", eyes = "Eyes", makeup = "Makeup", liner = "Liner", hair = "Hair"
+    case skin = "Skin", teeth = "Teeth", eyes = "Eyes", hair = "Hair"
+    case lipstick = "Lipstick", blush = "Blush", eyeliner = "Eyeliner", eyebrows = "Eyebrows"
     var id: String { rawValue }
+
+    /// The categories each tool shows.
+    static let retouch: [RetouchArea] = [.skin, .teeth, .eyes, .hair]
+    static let makeup: [RetouchArea] = [.lipstick, .blush, .eyeliner, .eyebrows]
 
     var subtabs: [String] {
         switch self {
-        case .skin: return ["Blemishes", "Wrinkles", "Under eyes", "Tone"]
+        case .skin: return ["Blemishes", "Wrinkles", "Under eyes", "Even tone"]
         case .teeth: return ["Whiten"]
         case .eyes: return ["Brighten"]
-        case .makeup: return ["Lips", "Blush", "Brows"]
-        case .liner: return LinerStyle.allCases.map(\.name)
         case .hair: return HairShade.allCases.map(\.rawValue)
+        case .lipstick: return ["Rose"]
+        case .blush: return ["Pink"]
+        case .eyeliner: return LinerStyle.allCases.map(\.name)
+        case .eyebrows: return ["Fill"]
         }
     }
 
@@ -1459,20 +1474,20 @@ private enum RetouchArea: String, CaseIterable, Identifiable {
         case (.skin, "Blemishes"): return .blemish
         case (.skin, "Wrinkles"): return .wrinkles
         case (.skin, "Under eyes"): return .underEyes
-        case (.skin, "Tone"): return .tone
+        case (.skin, "Even tone"): return .tone
         case (.teeth, "Whiten"): return .teeth
         case (.eyes, "Brighten"): return .brightEyes
-        case (.makeup, "Lips"): return .lips
-        case (.makeup, "Blush"): return .blush
-        case (.makeup, "Brows"): return .brows
-        case (.liner, _): return .liner
         case (.hair, _): return .hair
+        case (.lipstick, _): return .lips
+        case (.blush, _): return .blush
+        case (.eyeliner, _): return .liner
+        case (.eyebrows, _): return .brows
         default: return nil
         }
     }
 }
 
-/// Retouch's sliders, 0...1 each, on the selected face.
+/// Retouch's and Makeup's sliders, 0...1 each, on the selected face.
 private enum RetouchFeature {
     case blemish, wrinkles, underEyes, tone, teeth, brightEyes, lips, blush, brows, liner, hair
 
@@ -1497,13 +1512,13 @@ private enum RetouchFeature {
         case .blemish: return "Blemishes"
         case .wrinkles: return "Wrinkles"
         case .underEyes: return "Under eyes"
-        case .tone: return "Tone"
+        case .tone: return "Even tone"
         case .teeth: return "Whiten"
         case .brightEyes: return "Brighten"
-        case .lips: return "Lips"
-        case .blush: return "Blush"
-        case .brows: return "Brows"
-        case .liner: return "Liner"
+        case .lips: return "Rose"
+        case .blush: return "Pink"
+        case .brows: return "Fill"
+        case .liner: return "Strength"
         case .hair: return "Colour"
         }
     }
@@ -1541,7 +1556,7 @@ private enum RetouchFeature {
     }
 }
 
-/// Face › Position: the oval to drag, on the selected face, drawn over the aspect-fit photo. Its long radius is at least
+/// Face › Turn: the oval to drag, on the selected face, drawn over the aspect-fit photo. Its long radius is at least
 /// 18 points on screen, so it stays easy to see and grab on small faces.
 private struct PositionHandle: View {
     @ObservedObject var model: EditorModel

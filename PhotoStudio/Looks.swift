@@ -3,7 +3,7 @@ import CoreImage.CIFilterBuiltins
 import Foundation
 import simd
 
-/// Adjust › Looks: colour looks of our own, each a handful of numbers (contrast, fade, saturation, warmth and a tint
+/// Adjust › Filters: colour looks of our own, each a handful of numbers (contrast, fade, saturation, warmth and a tint
 /// for the shadows and one for the highlights) turned into a 3D colour table at run time. The strength slider fades
 /// the table between no change and the full look.
 enum Look: String, CaseIterable, Identifiable {

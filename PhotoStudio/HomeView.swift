@@ -248,7 +248,7 @@ struct AboutView: View {
                 }
                 Section("Built with open models") {
                     LabeledContent("Real-ESRGAN", value: "Enhance · BSD-3-Clause")
-                    LabeledContent("LaMa", value: "Heal · Apache-2.0")
+                    LabeledContent("LaMa", value: "Remove · Apache-2.0")
                     LabeledContent("MediaPipe Face Mesh", value: "Face · Apache-2.0")
                 }
                 Section {

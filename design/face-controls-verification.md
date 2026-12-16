@@ -1,5 +1,7 @@
 # Shared Face controls
 
+The names and groups here are from October 2026. They changed on 2026-12-16; DESIGN.md › Names and groups maps the old names to the new ones. Ranges and endpoint words are the same.
+
 2026-10-25 (America/Toronto), `ui-a`, based on the approved Nose Direction words design in `de9803a`. The user authorized direct implementation throughout Face, with no new proposals or Mobbin research.
 
 ## Implementation

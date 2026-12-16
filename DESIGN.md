@@ -57,6 +57,7 @@ The 2026-10-27 source review confirmed that `ContentView` still routes Spot to `
 | Body tool | Ninth tool, beauty group after Face; one option rail (Waist, Legs, Taller) and the Face focused slider row and footer | Body commit | Implemented; icon `figure.stand`; no new styles |
 | Photo Adjust → Looks | Sixth tile in the light/color strip; the Focused slider hybrid header, a row of look tiles styled like the crop shapes (12% accent backing, short underline), then the 0...100 slider | Looks commit | Implemented; picking a look or tapping the tile turns it on at 80; also in the video editor since 2026-12-16; the panel is about 44 pt taller with Looks open |
 | Retouch panel | Face-style stacked rails (Skin, Teeth, Eyes) and the focused one-way slider | Retouch skin commit | Implemented with the Blemishes, Wrinkles and Under eyes features; replaces the unaccepted Compact rows proposal, which could not hold six adjustments |
+| Names and groups; Makeup tool | Face in six categories, clearer option names, Makeup as a tool of its own, Filters for Looks, Even tone for Tone, Remove for Heal | Names and groups commit | Approved by the user on 2026-12-16; no new styles. Full list in Names and groups below |
 | Video scrub bar | Frame strip: play button and a 44 pt strip of the video's frames with an accent marker between the video and its controls; time and length over the video's bottom right corner | Frame strip commit | Selected by the user on 2026-12-16 over Simple bar (a slider with times), after Mobbin research ([Instagram](https://mobbin.com/screens/dc4232e7-a2e0-4b8e-adb0-1a1d7ebdc625), [Snapchat](https://mobbin.com/screens/f0c7b6d2-a6d7-44fd-82d3-99fa42236e9c), [Headspace](https://mobbin.com/screens/418cba49-c2c1-46ff-91cb-86242a022b5d)). Implemented in `VideoEditView.swift`; dragging pauses, and the video stays where the finger lifts |
 | Video Face, Retouch and Adjust panels | The photo editor's approved panels, shared rather than copied: Face's stacked rails and focused slider (no Position), Adjust's Shape rail, Action row and Focused slider hybrid (no Free crop). Retouch is one rail and the focused slider, like Body, and holds Smooth, Whiten teeth, Brighten eyes and Even tone, which were chips on the old Face tab | Video panels commit | The user asked on 2026-12-16 for the photo editor's features on video and approved starting with the Face sliders, Looks and Auto; no new styles. `FacePanel.swift` holds the shared Face controls; `AdjustPanel` lost its photo-only style switches and the old video variants |
 | Video zoom | The photo editor's approved pinch, two-finger move and fit button (Soft controls), shared in `CanvasZoom.swift`. The button sits at the bottom left, as the time is at the right | Video zoom commit | Asked for by the user on 2026-12-16; no new styles. Holding still compares even while zoomed, as video has no Compare button; the top bar's hint says “Hold to compare · Pinch to zoom” |
@@ -158,6 +159,27 @@ Reset availability follows existing model checks, not the rounded text: light/co
 
 Eyes preserves the original selected-Reset disabled check `abs(value) < 0.001` plus mesh/busy availability. Its edit indicator uses `abs(value) > 0.001`; keep the existing comparisons rather than deriving state from rounded text. Face Reset all retains its scope over all Face shape settings on the selected face, preserving that face's Retouch settings and other faces.
 
+## Names and groups, 2026-12-16 (current)
+
+Approved by the user as "Names and moves", then Heal to Remove the same day. The panels, rails, sliders, ranges and effects are unchanged; only names, groups and order are. Older sections below keep the names they were written with; this table maps them.
+
+| Tool | Category | Options in order | Was |
+|---|---|---|---|
+| Face | Face | Size, Width, Height, Forehead, Turn, Perspective | Head's Size and Width were the same sliders as Face's, so Head is gone; Height came from Head; Forehead was a category with one option, Height; Turn was Position (the oval) |
+| Face | Jaw | Width, Slim, Chin, Size, Define, Length | Width was Jaw; Slim was Jawline (left slimmer, right fuller, as before) |
+| Face | Nose | Size, Width, Bridge, Lift, Tip | Bridge was Narrow |
+| Face | Eyes | Size, Width, Height, Tilt, Distance | Same |
+| Face | Mouth | Size, Width, Fullness, Smile, Smirk | Was Lips; Fullness was Height; Smile and Smirk came from Face |
+| Face | Eyebrows | Position, Thickness, Arch, Tail, Tilt | Position was Raise; Thickness was Thick; Arch was Shape; Tail was Lift |
+| Retouch | Skin, Teeth, Eyes, Hair | Skin: Blemishes, Wrinkles, Under eyes, Even tone; the others as before | Even tone was Tone; Makeup and Liner moved out |
+| Makeup | Lipstick, Blush, Eyeliner, Eyebrows | Rose; Pink; Natural, Winged, Bold; Fill | Retouch's Makeup (Lips, Blush, Brows) and Liner |
+| Adjust | Filters | Soft, Golden, Cool, Film, Vivid, Mono, Rose, Dusk | Was Looks |
+| Remove | | Spot, People, Brush, Erase | The tool was Heal; its busy label is “Removing…” |
+
+- `FaceArea.features` is the one list of Face's sliders; every slider is in one category only, and its name is `FaceFeature.title`.
+- Makeup is the tenth tool, in the beauty group after Retouch, icon `paintbrush.pointed`. It is Retouch's panel with its own categories. Its values stay in `FaceRetouch`; Reset all and the changed dot count only the open tool's values (`resetMakeup`, `resetRetouch`), each reset one undo step.
+- The video editor shares the Face and Adjust panels, so it has the same names (no Turn). The camera's Lips slider is called Mouth.
+
 ## Home: approved Quick start
 
 The user selected **Quick start** after reviewing two Mobbin-informed home mockups. It is implemented and pushed in `2dfc24e`. Guided list remains an unselected alternative.
@@ -179,8 +201,8 @@ Research and implementation details: [home-screen-proposals.md](design/home-scre
 One horizontally scrolling strip, in the existing order and groups:
 
 1. Enhance, Adjust.
-2. Smooth, Retouch, Face, Warp.
-3. Heal, Background.
+2. Smooth, Retouch, Makeup, Face, Body, Warp.
+3. Remove, Background.
 
 Selected tool: soft blue rounded backing, accent icon/text, semibold label, short underline. Other tools stay neutral; tools with edits retain their existing changed dots. Auto-centering on selection, selection haptics, accessibility labels/selected traits, and tool behavior are retained. Do not add tools or categories.
 
@@ -269,7 +291,7 @@ The user explicitly selected **Stacked rails** in a written message after review
 - The original slider/value/reset styling, effect ranges, bindings, selected-face storage, render callbacks, reset scopes, undo grouping, selection haptics, mesh availability and editor processing lock are unchanged. The shared `Chip` and `ValueSlider` implementations were not modified. Canvas, face guides, other tool panels, camera and video are unchanged.
 - VoiceOver receives the original label, selected trait, and an explicit “Edits applied” value when changed. Decorative dots/fades are hidden. Custom buttons use the approved 70% pressed opacity and 45% disabled opacity while retaining selection and edit indicators. Semantic colors support light/dark appearance, and the existing xLarge Dynamic Type cap remains.
 
-Preserved inventory (8 categories, 34 options):
+Preserved inventory at the time (8 categories, 34 options; regrouped on 2026-12-16, see Names and groups):
 
 | Category | Options in existing order |
 |---|---|
@@ -435,7 +457,7 @@ Private ignored preview: `design/mockups/yumiro-mask-correction-options-local.ht
 
 ## Retouch: stacked rails, implemented
 
-Added 2026-11-13 with Blemishes, Wrinkles and Under eyes. Six adjustments no longer fit the Compact rows proposal below, so Retouch reuses the approved Face pattern without new styling: `FaceNavigationRail` and `faceNavigationButton` for a category rail (Skin, Teeth, Eyes, Makeup, Liner, Hair) and an option rail (Skin: Blemishes, Wrinkles, Under eyes, Tone; Teeth: Whiten; Eyes: Brighten; Makeup: Lips, Blush, Brows with endpoints None / Rose, None / Rosy, Original / Fuller; Liner: one option per look, Natural, Winged, Bold, picked like Hair's shades, None / Full; Hair: one option per shade, Black, Brown, Copper, Blonde, Rose, Ash, where tapping a shade picks it and the slider sets how much, Original / Full colour), then one row with `ValueSlider` (0...1, leading zero mark), `adjustmentValueBadge` and `adjustmentResetControl`, and a footer with endpoint words (Original / Clearer, Smoother, Brighter, More even, Whiter), the multi-face caption and Reset all (every Retouch value on the selected face, one undo step). Panel insets match Face (8 pt top). Values stay per face and undo per drag or reset as before. Native device validation is pending.
+Makeup and Liner became the Makeup tool on 2026-12-16, with the same panel; see Names and groups. Added 2026-11-13 with Blemishes, Wrinkles and Under eyes. Six adjustments no longer fit the Compact rows proposal below, so Retouch reuses the approved Face pattern without new styling: `FaceNavigationRail` and `faceNavigationButton` for a category rail (Skin, Teeth, Eyes, Makeup, Liner, Hair) and an option rail (Skin: Blemishes, Wrinkles, Under eyes, Tone; Teeth: Whiten; Eyes: Brighten; Makeup: Lips, Blush, Brows with endpoints None / Rose, None / Rosy, Original / Fuller; Liner: one option per look, Natural, Winged, Bold, picked like Hair's shades, None / Full; Hair: one option per shade, Black, Brown, Copper, Blonde, Rose, Ash, where tapping a shade picks it and the slider sets how much, Original / Full colour), then one row with `ValueSlider` (0...1, leading zero mark), `adjustmentValueBadge` and `adjustmentResetControl`, and a footer with endpoint words (Original / Clearer, Smoother, Brighter, More even, Whiter), the multi-face caption and Reset all (every Retouch value on the selected face, one undo step). Panel insets match Face (8 pt top). Values stay per face and undo per drag or reset as before. Native device validation is pending.
 
 ## Retouch: earlier Compact rows proposal (superseded)
 

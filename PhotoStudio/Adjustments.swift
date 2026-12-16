@@ -27,7 +27,7 @@ enum CropRatio: String, CaseIterable, Identifiable {
 /// The Adjust settings, the same for photos and videos: crop, turn, flip and straighten, then light and colour.
 struct Adjustments: Equatable {
     var auto: Float = 0         // 0...1, how much of Auto (AutoTone, found from the photo or video) is faded in
-    var look: Look = .soft      // Looks: the look picked, and how much of it (0...1)
+    var look: Look = .soft      // Filters: the look picked, and how much of it (0...1)
     var lookAmount: Float = 0
     var brightness: Float = 0   // -1...1
     var contrast: Float = 0     // -1...1
@@ -194,7 +194,7 @@ enum CropHandle: Equatable {
 
 /// The tools inside Adjust, in the order of the tool row.
 enum AdjustTool: String, CaseIterable, Identifiable {
-    case crop = "Crop", rotate = "Rotate", auto = "Auto", looks = "Looks", brightness = "Brightness", contrast = "Contrast", saturation = "Saturation", warmth = "Warmth"
+    case crop = "Crop", rotate = "Rotate", auto = "Auto", looks = "Filters", brightness = "Brightness", contrast = "Contrast", saturation = "Saturation", warmth = "Warmth"
     var id: String { rawValue }
 
     var icon: String {
@@ -277,7 +277,7 @@ struct AdjustPanel<Accessory: View>: View {
                         photoColorHeader(path, compact: true)
                     }
                 }
-                if tool == .looks { lookPicker.dynamicTypeSize(.large) }   // a strip of looks, sized like a toolbar
+                if tool == .looks { lookPicker.dynamicTypeSize(.large) }   // a strip of filters, sized like a toolbar
                 photoColorSlider(path)
                 photoColorToolRow.dynamicTypeSize(.large)   // a strip of tools, sized like a toolbar
             } else {
@@ -485,7 +485,7 @@ struct AdjustPanel<Accessory: View>: View {
         .accessibilityLabel("Reset all Adjust settings")
     }
 
-    /// Looks: one tile per look, styled like the crop shapes. Picking one turns it on if it was off.
+    /// Filters: one tile per look, styled like the crop shapes. Picking one turns it on if it was off.
     private var lookPicker: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
@@ -513,7 +513,7 @@ struct AdjustPanel<Accessory: View>: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Look, \(l.rawValue)")
+                        .accessibilityLabel("Filter, \(l.rawValue)")
                         .accessibilityAddTraits(on ? .isSelected : [])
                         .id(l)
                     }

@@ -5,7 +5,7 @@ import UIKit
 // starting point to design from.
 
 extension Color {
-    /// The face guides and the Position oval: cyan, so they read on any skin tone.
+    /// The face guides and the Turn oval: cyan, so they read on any skin tone.
     static let faceGuide = Color(red: 0.2, green: 0.85, blue: 0.95)
 
     /// Secondary text (helpers, unselected labels, captions). In light mode the system's secondary label renders
@@ -61,7 +61,7 @@ struct StudioIconButton: View {
 
 // MARK: Panel parts
 
-/// A tool's modes (Heal's Spot / People / Brush / Erase and the like), as a segmented control.
+/// A tool's modes (Remove's Spot / People / Brush / Erase and the like), as a segmented control.
 struct ModeTabs<Value: Hashable>: View {
     let items: [Value]
     @Binding var selection: Value

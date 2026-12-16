@@ -130,7 +130,7 @@ extension EditorModel {
     }
 
     /// The selection tint for Brush and Erase: the people as they'll stay sharp (the cutout with the fixes), in the
-    /// same style as Heal's selection.
+    /// same style as the Remove tool's selection.
     func updateBlurOverlay() {
         guard blurTint, let m = personMatte, let prev = preview else { blurOverlay = nil; return }
         let s = min(1.0, 800.0 / Double(max(prev.width, prev.height)))

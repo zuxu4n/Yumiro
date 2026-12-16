@@ -26,7 +26,7 @@ struct FacePush: Equatable {
 
 /// The Face tab's slider values and Reshape pushes for one face. Each face keeps its own.
 struct FaceShape: Equatable {
-    var slim: Float = 0       // -1...1, Jawline: slimmer or fuller (Apple Vision's outline)
+    var slim: Float = 0       // -1...1, Jaw › Slim: slimmer or fuller (Apple Vision's outline)
     var eyes: Float = 0       // -1...1, Eyes › Size: smaller or bigger (Apple Vision's eyes)
     var eyeWidth: Float = 0   // -1...1, shorter or longer from corner to corner
     var eyeHeight: Float = 0  // -1...1, less or more open
@@ -41,14 +41,14 @@ struct FaceShape: Equatable {
     var width: Float = 0      // -1...1, narrower or wider head (face, temples and hair)
     var headHeight: Float = 0 // -1...1, shorter or taller head (chin to the top of the hair)
     var perspective: Float = 0   // -1...1, as if the photo were taken from further away or closer
-    var positionX: Float = 0  // Position: where the oval is, across and down the face, in half-widths and half-heights of the face
+    var positionX: Float = 0  // Face › Turn: where the oval is, across and down the face, in half-widths and half-heights of the face
     var positionY: Float = 0
     var jaw: Float = 0        // -1...1, narrower or wider jaw corners
     var chin: Float = 0       // -1...1, shorter or longer chin
     var jawSize: Float = 0    // -1...1, smaller or bigger jaw
     var define: Float = 0     // 0...1, tighter under the jaw, sharper corners
     var jawLength: Float = 0  // -1...1, shorter or longer lower face
-    var lips: Float = 0       // -1...1, Lips › Height: thinner or fuller lips
+    var lips: Float = 0       // -1...1, Mouth › Fullness: thinner or fuller lips
     var lipSize: Float = 0    // -1...1, smaller or bigger mouth
     var lipWidth: Float = 0   // -1...1, narrower or wider mouth
     var browThick: Float = 0  // -1...1, thinner or thicker brows

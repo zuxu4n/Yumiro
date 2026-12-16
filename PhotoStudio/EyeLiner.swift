@@ -2,7 +2,7 @@ import CoreGraphics
 import Accelerate
 import Foundation
 
-/// Retouch › Makeup › Liner, drawn at the photo's own resolution (preview or full size) so it stays crisp.
+/// Makeup › Eyeliner, drawn at the photo's own resolution (preview or full size) so it stays crisp.
 ///
 /// For each eye: the mesh's upper-lid points are moved onto the dark lash line along each point's normal (the mesh
 /// comes from a 256 px crop, so on a 12 MP photo its points can sit a few pixels off), smoothed, and joined by a

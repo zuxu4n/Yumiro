@@ -19,6 +19,9 @@ struct FaceRetouch: Equatable {
     var usesRepair: Bool { blemish > 0.001 || wrinkles > 0.001 || underEyes > 0.001 }
     var usesMakeup: Bool { lips > 0.001 || blush > 0.001 || brows > 0.001 || liner > 0.001 }
     var isOff: Bool { teeth <= 0.001 && eyes <= 0.001 && tone <= 0.001 && !usesRepair && !usesMakeup }
+    /// Only the Makeup tool's values, or only the Retouch tool's; the rest at zero.
+    var onlyMakeup: FaceRetouch { FaceRetouch(lips: lips, blush: blush, brows: brows, liner: liner, linerStyle: linerStyle) }
+    var withoutMakeup: FaceRetouch { FaceRetouch(teeth: teeth, eyes: eyes, tone: tone, blemish: blemish, wrinkles: wrinkles, underEyes: underEyes) }
 }
 
 /// Whiten teeth, Brighten eyes and Even skin tone, on the GPU. Runs after Smooth and before the Face warp, on the

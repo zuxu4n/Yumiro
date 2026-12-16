@@ -174,7 +174,7 @@ struct LookControl: Identifiable {
         LookControl(id: "slim", name: "Slim", range: 0...1, get: { max(0, -$0.shape.slim) }, set: { $0.shape.slim = -$1 }),
         LookControl(id: "eyes", name: "Eyes", range: -1...1, get: { $0.shape.eyes }, set: { $0.shape.eyes = $1 }),
         LookControl(id: "nose", name: "Nose", range: -1...1, get: { $0.shape.noseSize }, set: { $0.shape.noseSize = $1 }),
-        LookControl(id: "lips", name: "Lips", range: -1...1, get: { $0.shape.lipSize }, set: { $0.shape.lipSize = $1 }),
+        LookControl(id: "lips", name: "Mouth", range: -1...1, get: { $0.shape.lipSize }, set: { $0.shape.lipSize = $1 }),
         LookControl(id: "jaw", name: "Jaw", range: -1...1, get: { $0.shape.jaw }, set: { $0.shape.jaw = $1 }),
         LookControl(id: "chin", name: "Chin", range: -1...1, get: { $0.shape.chin }, set: { $0.shape.chin = $1 }),
         LookControl(id: "teeth", name: "Whiten teeth", range: 0...1, get: { $0.shape.retouch.teeth }, set: { $0.shape.retouch.teeth = $1 }),

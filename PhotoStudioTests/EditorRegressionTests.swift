@@ -45,6 +45,27 @@ final class EditorRegressionTests: XCTestCase {
         model.close()
     }
 
+    func testMakeupAndRetouchResetApart() {
+        let model = EditorModel()
+        model.teeth = 0.4; model.tone = 0.3; model.hairAmount = 0.6
+        XCTAssertTrue(model.retouchMoved)
+        XCTAssertFalse(model.makeupMoved, "Retouch must not mark Makeup as changed.")
+
+        model.makeupLips = 0.5; model.makeupLiner = 0.7; model.linerStyle = .bold; model.jaw = 0.2
+        XCTAssertTrue(model.makeupMoved)
+        model.resetRetouch()
+        XCTAssertFalse(model.retouchMoved)
+        XCTAssertEqual([model.teeth, model.tone, model.hairAmount], [0, 0, 0])
+        XCTAssertEqual([model.makeupLips, model.makeupLiner, model.jaw], [0.5, 0.7, 0.2], "Resetting Retouch keeps the makeup.")
+        XCTAssertEqual(model.linerStyle, .bold)
+
+        model.teeth = 0.4; model.underEyes = 0.2
+        model.resetMakeup()
+        XCTAssertFalse(model.makeupMoved)
+        XCTAssertEqual([model.makeupLips, model.makeupLiner], [0, 0])
+        XCTAssertEqual([model.teeth, model.underEyes, model.jaw], [0.4, 0.2, 0.2], "Resetting Makeup keeps Retouch and Face.")
+    }
+
     func testCloseInvalidatesBackgroundWorkAndReleasesPhotoState() async throws {
         let model = EditorModel()
         await model.load(data: try photoData())
