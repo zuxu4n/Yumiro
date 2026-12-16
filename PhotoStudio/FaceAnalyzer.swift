@@ -361,11 +361,13 @@ enum FaceAnalyzer {
                 ops.append(WarpOp(c: mid + (m[i] - mid) * 1.35, r: 0.4 * faceW, kind: 5, m: shift(m[i], z[i], ring: true), s: 0))
             }
         }
-        if s.jaw > 0.001 {
+        if abs(s.jaw) > 0.001 {
             // The lower jaw on both sides, from the jaw's corner to beside the chin, towards the middle and slightly
-            // up (narrower is negative), or out and slightly down.
+            // up (narrower is negative), or out and slightly down. Narrower goes less far: past that a notch shows
+            // under the cheeks.
             group = TranslateGroup.jaw
-            move([172, 136, 150, 397, 365, 379], r: 0.22 * faceW) { (inward($0) - 0.2 * down) * -s.jaw * 0.045 * faceW }
+            let reach: Float = s.jaw < 0 ? 0.025 : 0.045
+            move([172, 136, 150, 397, 365, 379], r: 0.22 * faceW) { (inward($0) - 0.2 * down) * -s.jaw * reach * faceW }
         }
         if abs(s.chin) > 0.001 {
             // The bottom of the chin, along the face's down direction (longer is positive). The lower lip stays.
