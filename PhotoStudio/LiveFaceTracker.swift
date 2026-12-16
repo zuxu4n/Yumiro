@@ -17,14 +17,32 @@ final class LiveFaceTracker {
     private var pending: [(points: [CGPoint], depth: [CGFloat])]?   // a finished detection, merged on the next frame
     private var detecting = false
     private var framesSinceDetect = 0
+    private var search = 0   // bumps on reset, so a detection still running on an older frame is dropped
     private let lock = NSLock()
     private let detectQueue = DispatchQueue(label: "camera.detect", qos: .userInitiated)
     let maxFaces = 3
 
     /// Forgets every face (after the camera is switched).
     func reset() {
-        lock.lock(); pending = nil; lock.unlock()
+        lock.lock(); pending = nil; search += 1; lock.unlock()
         tracked = []
+    }
+
+    /// Starts afresh on this frame, waiting for its faces (a video's first frame, and after a jump to another time), so
+    /// the look is on the frame itself and not a few frames later. A paused video has no later frames.
+    func restart(on img: RGBAImage) {
+        reset()
+        framesSinceDetect = 0
+        tracked = Self.find(in: img).sorted { bounds($0.points).width > bounds($1.points).width }
+            .prefix(maxFaces).map { Tracked(raw: $0.points, depth: $0.depth) }
+    }
+
+    /// Every face Vision finds that the mesh could be placed on, in frame pixels.
+    private static func find(in img: RGBAImage) -> [(points: [CGPoint], depth: [CGFloat])] {
+        let w = CGFloat(img.width), h = CGFloat(img.height)
+        return FaceAnalyzer.detect(img.cgImage()).filter { $0.mesh.count == 478 }.map { f in
+            (points: f.mesh.map { CGPoint(x: $0.x * w, y: $0.y * h) }, depth: f.meshDepth.map { $0 * w })
+        }
     }
 
     /// The faces in this frame (`img`, at `time` seconds), normalised to the frame, biggest first.
@@ -61,16 +79,14 @@ final class LiveFaceTracker {
             lock.lock()
             let busy = detecting
             if !busy { detecting = true }
+            let search = self.search
             lock.unlock()
             if !busy {
                 detectQueue.async { [weak self] in
-                    let faces = FaceAnalyzer.detect(img.cgImage())
-                    let found = faces.filter { $0.mesh.count == 478 }.map { f in
-                        (points: f.mesh.map { CGPoint(x: $0.x * w, y: $0.y * h) }, depth: f.meshDepth.map { $0 * w })
-                    }
+                    let found = Self.find(in: img)
                     guard let self else { return }
                     self.lock.lock()
-                    self.pending = found
+                    if search == self.search { self.pending = found }
                     self.detecting = false
                     self.lock.unlock()
                 }

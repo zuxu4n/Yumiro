@@ -21,7 +21,7 @@ Nine tools in three groups: fix and frame (Enhance, Adjust), beauty (Smooth, Ret
 ### Camera and video
 
 - **Camera**: films with Smooth, Retouch and the face shape drawn live on every frame (faces tracked from frame to frame, the same Metal kernels as the editor), front or back camera, with sound. Hold the picture to compare.
-- **Video**: the same look on a video from Photos, plus Adjust (crop, turn, light and colour). Saves a new HEVC copy with its sound to Photos.
+- **Video**: the same look on a video from Photos, plus Adjust (crop, turn, light and colour). With the Face controls open, the photo editor's two thin lines follow each face (up to three); they're drawn over the player, never into the saved video. Saves a new HEVC copy with its sound to Photos.
 
 ### Timings
 

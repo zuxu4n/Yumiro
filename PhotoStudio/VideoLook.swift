@@ -2,12 +2,21 @@ import AVFoundation
 import CoreImage
 import ImageIO
 
+/// The lines beside each face in one composed frame, in normalised top-left coordinates of a `size` picture.
+struct FaceLines: Equatable {
+    var time: Double
+    var size: CGSize
+    var curves: [[CGPoint]]
+}
+
 /// Thread-safe settings for a video composition. The preview follows the sliders; an export owns a frozen copy.
 final class LookBox: @unchecked Sendable {
     private let lock = NSLock()
     private var _look = LiveLook()
     private var _comparing = false
     private var _adjust = Adjustments()
+    private var _guideView: CGSize?
+    private var _lines: [FaceLines] = []   // oldest drawn first
     init(look: LiveLook = LiveLook(), adjust: Adjustments = Adjustments()) {
         _look = look
         _adjust = adjust
@@ -24,6 +33,30 @@ final class LookBox: @unchecked Sendable {
     var comparing: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _comparing }
         set { lock.lock(); _comparing = newValue; lock.unlock() }
+    }
+
+    // MARK: The lines beside each face. The compositor works them out with the frame and the screen draws them over the
+    // player, so they're never part of the picture or a saved video.
+
+    /// The size the video is shown in, in points, or nil when no lines are wanted (an export never sets it).
+    var guideView: CGSize? {
+        get { lock.lock(); defer { lock.unlock() }; return _guideView }
+        set { lock.lock(); _guideView = newValue; if newValue == nil { _lines = [] }; lock.unlock() }
+    }
+
+    /// Keeps a frame's lines until it's on screen: frames are drawn ahead of time. A frame drawn again replaces its lines.
+    func record(_ lines: FaceLines) {
+        lock.lock(); defer { lock.unlock() }
+        guard _guideView != nil else { return }
+        _lines.removeAll { abs($0.time - lines.time) < 0.0005 }
+        _lines.append(lines)
+        if _lines.count > 240 { _lines.removeFirst(_lines.count - 240) }
+    }
+
+    /// The lines for the frame on screen at `time`: the newest frame up to then, unless it's long gone.
+    func lines(at time: Double) -> FaceLines? {
+        lock.lock(); defer { lock.unlock() }
+        return _lines.filter { $0.time <= time + 0.0005 && time - $0.time < 0.5 }.max { $0.time < $1.time }
     }
 }
 
@@ -55,7 +88,7 @@ final class LookCompositor: NSObject, AVVideoCompositing {
     private let renderer = LiveRenderer()
     private let tracker = LiveFaceTracker()
     private let ci = CIContext(mtlDevice: GPU.shared.device)
-    private var lastTime = -1.0
+    private var lastTime = -Double.infinity   // the last frame its faces were followed in
 
     let sourcePixelBufferAttributes: [String: any Sendable]? = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
     let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [
@@ -78,13 +111,23 @@ final class LookCompositor: NSObject, AVVideoCompositing {
             img = img.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / img.extent.width, y: CGFloat(h) / img.extent.height))
             ci.render(img, to: upright, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: CGColorSpaceCreateDeviceRGB())
 
-            let look = ins.box.look
-            if ins.box.comparing || look.isOff { request.finish(withComposedVideoFrame: upright); return }
+            let look = ins.box.look, plain = ins.box.comparing || look.isOff, guideView = ins.box.guideView
+            if plain && guideView == nil { request.finish(withComposedVideoFrame: upright); return }
             let t = request.compositionTime.seconds
-            if t < lastTime || t - lastTime > 1 { tracker.reset() }   // a seek: start the faces afresh
-            lastTime = t
             let frame = LiveRenderer.rgba(upright)
+            if t < lastTime || t - lastTime > 1 { tracker.restart(on: frame) }   // the first frame, or a jump
+            lastTime = t
             let faces = tracker.update(frame, time: t)
+            if let guideView {
+                // As in the photo editor: they follow the shape sliders, and stay 14 points off the face on screen.
+                let scale = min(guideView.width / CGFloat(w), guideView.height / CGFloat(h))
+                var shape = plain ? FaceShape() : look.shape
+                shape.pushes = []; shape.positionX = 0; shape.positionY = 0   // as LiveRenderer.plan leaves them out
+                ins.box.record(FaceLines(time: t, size: CGSize(width: w, height: h), curves: faces.flatMap {
+                    FaceAnalyzer.guideCurves(for: $0, width: w, height: h, shape: shape, minGap: 14 / max(scale, 0.001))
+                }))
+            }
+            if plain { request.finish(withComposedVideoFrame: upright); return }
             let plan = LiveRenderer.plan(faces: faces, look: look, width: w, height: h, frame: frame)
             let out = renderer.render(upright, plan: plan, into: request.renderContext.newPixelBuffer())
             request.finish(withComposedVideoFrame: out)

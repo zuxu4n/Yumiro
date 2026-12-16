@@ -23,6 +23,27 @@ final class VideoLookTests: XCTestCase {
         XCTAssertEqual(export.adjust, expectedAdjust)
     }
 
+    func testFaceLinesFollowTheFrameOnScreenAndStayOutOfExports() {
+        func lines(_ t: Double, _ x: CGFloat) -> FaceLines {
+            FaceLines(time: t, size: CGSize(width: 720, height: 1280), curves: [[CGPoint(x: x, y: 0.4), CGPoint(x: x, y: 0.6)]])
+        }
+        let box = LookBox()
+        box.record(lines(0, 0.1))
+        XCTAssertNil(box.lines(at: 0), "Nothing is kept when no lines are wanted, as in an export.")
+
+        box.guideView = CGSize(width: 390, height: 560)
+        box.record(lines(1.0, 0.2))
+        box.record(lines(1.1, 0.3))   // drawn ahead of time
+        XCTAssertEqual(box.lines(at: 1.05), lines(1.0, 0.2))
+        box.record(lines(1.0, 0.4))   // the paused frame, drawn again after a slider moved
+        XCTAssertEqual(box.lines(at: 1.0), lines(1.0, 0.4))
+        XCTAssertNil(box.lines(at: 3), "Lines from long before must not linger.")
+
+        box.guideView = nil
+        XCTAssertNil(box.lines(at: 1.05))
+        XCTAssertNil(LookBox(look: box.look, adjust: box.adjust).guideView)
+    }
+
     // MARK: Adjust on a real video
 
     /// A mid-grey video of `seconds` at 30 fps.

@@ -2196,7 +2196,8 @@ private struct PositionHandle: View {
 }
 
 /// Two thin curves bracketing each face, drawn over the aspect-fit photo: cyan on the selected face, white on the others.
-private struct FaceGuides: View {
+/// The video editor draws the same curves (VideoFaceGuides).
+struct FaceGuides: View {
     // Observed directly (not passed in as a closure) so the guides redraw whenever the picked face or a slider changes.
     @ObservedObject var model: EditorModel
     var zoom: CGFloat = 1   // the canvas zoom, so lines stay the same width on screen
@@ -2217,7 +2218,7 @@ private struct FaceGuides: View {
     }
 
     /// Smooth curves through the landmarks (quadratic segments between midpoints), placed on the fitted photo.
-    private static func path(_ curves: [[CGPoint]], _ ox: CGFloat, _ oy: CGFloat, _ fw: CGFloat, _ fh: CGFloat) -> Path {
+    static func path(_ curves: [[CGPoint]], _ ox: CGFloat, _ oy: CGFloat, _ fw: CGFloat, _ fh: CGFloat) -> Path {
         Path { p in
             for c in curves where c.count > 1 {
                 let v = c.map { CGPoint(x: ox + $0.x * fw, y: oy + $0.y * fh) }

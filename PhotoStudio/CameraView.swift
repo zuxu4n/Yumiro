@@ -107,6 +107,7 @@ struct CameraView: View {
 struct LookControls: View {
     @Binding var look: LiveLook
     @Binding var control: LookControl
+    var editing: (Bool) -> Void = { _ in }   // brackets each slider drag
 
     var body: some View {
         VStack(spacing: 10) {
@@ -120,7 +121,7 @@ struct LookControls: View {
             }
             .sensoryFeedback(.selection, trigger: control.id)
             HStack(spacing: Space.s) {
-                ValueSlider(value: Binding(get: { control.get(look) }, set: { control.set(&look, $0) }), range: control.range)
+                ValueSlider(value: Binding(get: { control.get(look) }, set: { control.set(&look, $0) }), range: control.range, editing: editing)
                     .accessibilityLabel(control.name)
                 ResetButton(label: "Reset \(control.name)") { withMovement { control.set(&look, 0) } }
                     .disabled(abs(control.get(look)) < 0.001)

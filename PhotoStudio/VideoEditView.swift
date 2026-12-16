@@ -38,6 +38,9 @@ struct VideoEditView: View {
     @State private var message: String?
     @State private var loop: Any?
     @State private var box = LookBox()
+    @State private var sliding = false     // a Face slider is being dragged
+    @State private var comparing = false
+    @State private var videoArea = CGSize.zero
     @State private var controlsHeight: CGFloat = 236
     @State private var screenHeight: CGFloat = 800
     private var maxControlsHeight: CGFloat { max(236, screenHeight * 0.45) }
@@ -47,8 +50,18 @@ struct VideoEditView: View {
             topBar.dynamicTypeSize(.large)
             PlayerLayerView(player: player)
                 .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { _ in if !box.comparing { box.comparing = true; refresh() } }
-                    .onEnded { _ in box.comparing = false; refresh() })
+                    .onChanged { _ in if !box.comparing { box.comparing = true; comparing = true; refresh() } }
+                    .onEnded { _ in box.comparing = false; comparing = false; refresh() })
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { videoArea = $0; updateGuides() }
+                .overlay {
+                    if panel == "Face" {
+                        VideoFaceGuides(player: player, box: box)
+                            .opacity(sliding || comparing ? 0.3 : 1)   // dim, don't hide, while adjusting, as on photos
+                            .animation(.easeInOut(duration: sliding ? 0.15 : 0.35), value: sliding || comparing)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .overlay(alignment: .bottomLeading) { playButton.padding(Space.m) }
             // The controls grow with the text size and scroll past about half the screen, so the video stays in view.
             ScrollView(.vertical) { controls }
@@ -96,6 +109,7 @@ struct VideoEditView: View {
             try? FileManager.default.removeItem(at: movie.url)   // our own temporary copy
         }
         .onChange(of: look) { _, new in box.look = new; refresh() }
+        .onChange(of: panel) { sliding = false; updateGuides() }
         .onChange(of: adjust) { old, new in
             box.adjust = new
             if old.crop != new.crop || old.cropRect?.size != new.cropRect?.size || old.turns % 2 != new.turns % 2 {
@@ -135,7 +149,7 @@ struct VideoEditView: View {
                 AdjustPanel(adjust: $adjust, tool: $adjustTool, freeCrop: false)
                     .padding(.horizontal, Space.l)
             } else {
-                LookControls(look: $look, control: $control)
+                LookControls(look: $look, control: $control) { sliding = $0 }
                 Spacer(minLength: 0)
             }
         }
@@ -187,6 +201,15 @@ struct VideoEditView: View {
         VideoLook.redraw(item)
     }
 
+    /// The lines show with the Face controls. Faces are only looked for when they or an effect need them.
+    private func updateGuides() {
+        let wanted = panel == "Face" && videoArea.width > 0 ? videoArea : nil
+        guard box.guideView != wanted else { return }
+        let first = box.guideView == nil && wanted != nil
+        box.guideView = wanted
+        if first { refresh() }   // a paused frame needs its faces found
+    }
+
     private func save() async {
         guard saving == nil, composition != nil else { return }
         player.pause(); playing = false
@@ -232,6 +255,26 @@ struct VideoEditView: View {
             message = "Saved to Photos"
         } catch {
             message = "The video couldn't be saved. Tap Save to try again. (\(error.localizedDescription))"
+        }
+    }
+}
+
+/// The photo editor's face lines over the video, in step with the frame on screen. The sliders change every face here,
+/// so every face has the selected colour.
+private struct VideoFaceGuides: View {
+    let player: AVPlayer
+    let box: LookBox
+
+    var body: some View {
+        TimelineView(.animation) { tick in
+            Canvas { ctx, area in
+                _ = tick.date   // drawn again on every screen refresh
+                guard let lines = box.lines(at: player.currentTime().seconds), lines.size.width > 0 else { return }
+                let s = min(area.width / lines.size.width, area.height / lines.size.height)
+                let fw = lines.size.width * s, fh = lines.size.height * s
+                ctx.stroke(FaceGuides.path(lines.curves, (area.width - fw) / 2, (area.height - fh) / 2, fw, fh),
+                           with: .color(.faceGuide), style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round))
+            }
         }
     }
 }
