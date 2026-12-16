@@ -20,15 +20,17 @@ struct PickedMovie: Transferable, Identifiable {
     }
 }
 
-/// Plays a video with the look drawn on it, with the camera's sliders, and saves a new copy (with its sound) to Photos.
+/// Plays a video with the look drawn on it, with the photo editor's Face and Adjust controls, and saves a new copy (with its sound) to Photos.
 struct VideoEditView: View {
     let movie: PickedMovie
     var close: () -> Void
     @State private var look = LiveLook()   // every effect starts at none, as on the camera
-    @State private var control = LookControl.all[0]
+    @State private var area: FaceArea = .face              // the Face part shown, and the option picked in each
+    @State private var subtabs: [FaceArea: String] = [:]
+    @State private var retouch: VideoRetouch = .smooth     // the Retouch slider shown
     @State private var adjust = Adjustments()
     @State private var adjustTool: AdjustTool = .brightness
-    @State private var panel = "Face"      // which controls show: Face or Adjust
+    @State private var panel: VideoPanel = .face
     @State private var asset: AVURLAsset?
     @State private var player = AVPlayer()
     @State private var duration = 0.0      // seconds
@@ -59,7 +61,7 @@ struct VideoEditView: View {
                     .onEnded { _ in box.comparing = false; comparing = false; refresh() })
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { videoArea = $0; updateGuides() }
                 .overlay {
-                    if panel == "Face" {
+                    if panel != .adjust {
                         VideoFaceGuides(player: player, box: box)
                             .opacity(sliding || comparing ? 0.3 : 1)   // dim, don't hide, while adjusting, as on photos
                             .animation(.easeInOut(duration: sliding ? 0.15 : 0.35), value: sliding || comparing)
@@ -126,6 +128,12 @@ struct VideoEditView: View {
         }
         .onChange(of: look) { _, new in box.look = new; refresh() }
         .onChange(of: panel) { sliding = false; updateGuides() }
+        .onChange(of: strip.triedOnce) {
+            // Auto looks at the whole video, through the strip's frames, before it first plays.
+            guard strip.triedOnce, let tone = AutoTone.analyse(strip.images.compactMap { $0 }) else { return }
+            box.autoTone = tone
+            if adjust.auto > 0.001 { refresh() }
+        }
         .onChange(of: adjust) { old, new in
             box.adjust = new
             if old.crop != new.crop || old.cropRect?.size != new.cropRect?.size || old.turns % 2 != new.turns % 2 {
@@ -193,22 +201,63 @@ struct VideoEditView: View {
     }
 
     private var controls: some View {
-        VStack(spacing: Space.m) {
-            ModeTabs(items: ["Face", "Adjust"], selection: $panel, title: { $0 })
-                .padding(.horizontal, Space.l)
-            if panel == "Adjust" {
-                AdjustPanel(adjust: $adjust, tool: $adjustTool, freeCrop: false)
-                    .padding(.horizontal, Space.l)
-            } else {
-                LookControls(look: $look, control: $control) { sliding = $0 }
-                Spacer(minLength: 0)
+        VStack(spacing: panel == .adjust ? Space.m : Space.xs) {   // the rails' buttons have room of their own above
+            ModeTabs(items: VideoPanel.allCases, selection: $panel)
+            switch panel {
+            case .face:
+                FacePanel(area: $area, subtabs: $subtabs,
+                          value: { f in Binding(get: { look.shape[keyPath: f.shape] }, set: { look.shape[keyPath: f.shape] = $0 }) },
+                          edited: { abs(look.shape[keyPath: $0.shape]) > 0.001 },
+                          canResetAll: !look.shape.isOff, resetAll: resetFace, editing: { sliding = $0 })
+            case .retouch: retouchPanel
+            case .adjust: AdjustPanel(adjust: $adjust, tool: $adjustTool, freeCrop: false)
             }
         }
+        .padding(.horizontal, Space.l)
         .padding(.top, Space.m)
         .padding(.bottom, Space.s)
         .frame(minHeight: 236, alignment: .top)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
+    }
 
+    /// Smooth and the Retouch effects that hold steady on video: one rail and the Face tool's slider row, like Body.
+    private var retouchPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollViewReader { proxy in
+                FaceNavigationRail {
+                    HStack(spacing: Space.xs) {
+                        ForEach(VideoRetouch.allCases) { r in
+                            FaceNavigationButton(title: r.rawValue, selected: r == retouch, edited: look[keyPath: r.value] > 0.001, category: true) {
+                                retouch = r
+                            }
+                            .id(r)
+                        }
+                    }
+                }
+                .onAppear { proxy.scrollTo(retouch, anchor: .center) }
+                .onChange(of: retouch) { _, r in withMovement { proxy.scrollTo(r, anchor: .center) } }
+            }
+            .sensoryFeedback(.selection, trigger: retouch)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                FocusedSlider(name: retouch.rawValue, resetLabel: "Reset \(retouch.rawValue)", hint: "Left: Original. Right: \(retouch.full).",
+                              value: Binding(get: { look[keyPath: retouch.value] }, set: { look[keyPath: retouch.value] = $0 }),
+                              range: 0...1, editing: { sliding = $0 })
+                PanelFooter(canResetAll: VideoRetouch.allCases.contains { look[keyPath: $0.value] > 0.001 }, resetAll: resetRetouch) {
+                    EndpointWords(("Original", retouch.full))
+                }
+            }
+        }
+    }
+
+    /// Every Face slider back to the middle; Retouch stays, as in the photo editor.
+    private func resetFace() {
+        var shape = FaceShape()
+        shape.retouch = look.shape.retouch
+        look.shape = shape
+    }
+
+    private func resetRetouch() {
+        for r in VideoRetouch.allCases { look[keyPath: r.value] = 0 }
     }
 
     private func load() async {
@@ -262,9 +311,9 @@ struct VideoEditView: View {
         VideoLook.redraw(item)
     }
 
-    /// The lines show with the Face controls. Faces are only looked for when they or an effect need them.
+    /// The lines show with the Face and Retouch controls. Faces are only looked for when they or an effect need them.
     private func updateGuides() {
-        let wanted = panel == "Face" && videoArea.width > 0 ? videoArea : nil
+        let wanted = panel != .adjust && videoArea.width > 0 ? videoArea : nil
         guard box.guideView != wanted else { return }
         let first = box.guideView == nil && wanted != nil
         box.guideView = wanted
@@ -277,7 +326,7 @@ struct VideoEditView: View {
         saving = 0
         defer { saving = nil }
         // Export owns a snapshot: comparison gestures and later preview frames must not change the saved movie.
-        let exportBox = LookBox(look: look, adjust: adjust)
+        let exportBox = LookBox(look: look, adjust: adjust, autoTone: box.autoTone)
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
             message = "Yumiro can't add to Photos. You can allow it in Settings › Yumiro."; return
@@ -316,6 +365,36 @@ struct VideoEditView: View {
             message = "Saved to Photos"
         } catch {
             message = "The video couldn't be saved. Tap Save to try again. (\(error.localizedDescription))"
+        }
+    }
+}
+
+/// The video editor's tabs.
+private enum VideoPanel: String, CaseIterable {
+    case face = "Face", retouch = "Retouch", adjust = "Adjust"
+}
+
+/// The sliders on the video editor's Retouch tab.
+private enum VideoRetouch: String, CaseIterable, Identifiable {
+    case smooth = "Smooth", teeth = "Whiten teeth", eyes = "Brighten eyes", tone = "Even tone"
+    var id: String { rawValue }
+
+    var value: WritableKeyPath<LiveLook, Float> {
+        switch self {
+        case .smooth: return \.smooth
+        case .teeth: return \.shape.retouch.teeth
+        case .eyes: return \.shape.retouch.eyes
+        case .tone: return \.shape.retouch.tone
+        }
+    }
+
+    /// What the slider's right end does; its left end is the original.
+    var full: String {
+        switch self {
+        case .smooth: return "Smoother"
+        case .teeth: return "Whiter"
+        case .eyes: return "Brighter"
+        case .tone: return "More even"
         }
     }
 }

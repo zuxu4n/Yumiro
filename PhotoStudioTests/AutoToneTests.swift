@@ -30,6 +30,18 @@ final class AutoToneTests: XCTestCase {
         XCTAssertEqual(AdjustTool.auto.reset(a).auto, 0)
     }
 
+    func testAVideosFadeFromBlackDoesNotChangeItsAuto() throws {
+        let frame = dimPhoto().cgImage()
+        var dark = RGBAImage(width: 64, height: 64)
+        for i in stride(from: 0, to: dark.pixels.count, by: 4) { for c in 0..<3 { dark.pixels[i + c] = 2 } }
+        let black = dark.cgImage()
+
+        let plain = try XCTUnwrap(AutoTone.analyse([frame, frame, frame]))
+        XCTAssertEqual(AutoTone.analyse([black, frame, frame, frame]), plain)
+        XCTAssertNotNil(AutoTone.analyse([black, black]), "A video that's dark all through still gets a change.")
+        XCTAssertNil(AutoTone.analyse([CGImage]()))
+    }
+
     func testAutoAtZeroChangesNothing() {
         let img = CIImage(color: CIColor(red: 0.3, green: 0.4, blue: 0.5)).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))
         let t = AutoTone.analyse(dimPhoto())

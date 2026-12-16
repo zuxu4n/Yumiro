@@ -53,11 +53,12 @@ The 2026-10-27 source review confirmed that `ContentView` still routes Spot to `
 | Heal → People, Brush, Erase | Compact actions; stable photo size across all Heal tabs | None; design spec `ca7c7dd` | Selected mockup only; spec pushed; no app UI changes |
 | Background → Remove | Labeled swatches | This change | Implemented; source checks passed; native validation pending |
 | Background → shared mask corrections | Compact rows; revised spacing and no footer text | None; design handoff in this change | Reviewed design only; app UI not implemented |
-| Photo Adjust → Auto | Fifth tile in the Focused slider hybrid strip, first of the light/color tiles | Adjust Auto commit | Implemented; one tap applies 70; 0...100 slider with 0 / 100 endpoints; photo editor only (video keeps its tools) |
+| Photo Adjust → Auto | Fifth tile in the Focused slider hybrid strip, first of the light/color tiles | Adjust Auto commit | Implemented; one tap applies 70; 0...100 slider with 0 / 100 endpoints; also in the video editor since 2026-12-16 |
 | Body tool | Ninth tool, beauty group after Face; one option rail (Waist, Legs, Taller) and the Face focused slider row and footer | Body commit | Implemented; icon `figure.stand`; no new styles |
-| Photo Adjust → Looks | Sixth tile in the light/color strip; the Focused slider hybrid header, a row of look tiles styled like the crop shapes (12% accent backing, short underline), then the 0...100 slider | Looks commit | Implemented; picking a look or tapping the tile turns it on at 80; photo editor only; the panel is about 44 pt taller with Looks open |
+| Photo Adjust → Looks | Sixth tile in the light/color strip; the Focused slider hybrid header, a row of look tiles styled like the crop shapes (12% accent backing, short underline), then the 0...100 slider | Looks commit | Implemented; picking a look or tapping the tile turns it on at 80; also in the video editor since 2026-12-16; the panel is about 44 pt taller with Looks open |
 | Retouch panel | Face-style stacked rails (Skin, Teeth, Eyes) and the focused one-way slider | Retouch skin commit | Implemented with the Blemishes, Wrinkles and Under eyes features; replaces the unaccepted Compact rows proposal, which could not hold six adjustments |
 | Video scrub bar | Frame strip: play button and a 44 pt strip of the video's frames with an accent marker between the video and its controls; time and length over the video's bottom right corner | Frame strip commit | Selected by the user on 2026-12-16 over Simple bar (a slider with times), after Mobbin research ([Instagram](https://mobbin.com/screens/dc4232e7-a2e0-4b8e-adb0-1a1d7ebdc625), [Snapchat](https://mobbin.com/screens/f0c7b6d2-a6d7-44fd-82d3-99fa42236e9c), [Headspace](https://mobbin.com/screens/418cba49-c2c1-46ff-91cb-86242a022b5d)). Implemented in `VideoEditView.swift`; dragging pauses, and the video stays where the finger lifts |
+| Video Face, Retouch and Adjust panels | The photo editor's approved panels, shared rather than copied: Face's stacked rails and focused slider (no Position), Adjust's Shape rail, Action row and Focused slider hybrid (no Free crop). Retouch is one rail and the focused slider, like Body, and holds Smooth, Whiten teeth, Brighten eyes and Even tone, which were chips on the old Face tab | Video panels commit | The user asked on 2026-12-16 for the photo editor's features on video and approved starting with the Face sliders, Looks and Auto; no new styles. `FacePanel.swift` holds the shared Face controls; `AdjustPanel` lost its photo-only style switches and the old video variants |
 
 The photo-editor picker, top bar, canvas controls, Smooth, Face, Warp and Spot presentation changes are in [ContentView.swift](C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-a/PhotoStudio/ContentView.swift). Crop, Rotate, and light/color styling are in [Adjustments.swift](C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-a/PhotoStudio/Adjustments.swift), with explicit photo-only opt-ins (`photoCropStyle`, `photoRotateStyle`, `photoColorStyle`) at the `AdjustPanel` call in `ContentView.swift`. Home was implemented separately in [HomeView.swift](C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-a/PhotoStudio/HomeView.swift), preserving the WelcomeView and AboutView definitions. The shared video panel keeps its original presentation. These presentation changes preserve effect rendering, per-face storage, canvas gestures, camera and video-editor behavior. Retouch still uses the original three `sliderRow` calls in app code.
 
@@ -132,7 +133,7 @@ Existing `Space` constants: `xs = 4`, `s = 8`, `m = 12`, `l = 16`, `xl = 24`, `x
 
 ### Shared adjustment controls
 
-- `ValueSlider` in `Adjustments.swift` remains the common native slider. `adjustmentValueBadge`, `adjustmentResetControl` and `FaceControlLayout` in `ContentView.swift` supply the approved badge, reset style and dimensions for Face, Warp and Heal Spot. Continue reusing these parts when implementing an approved component.
+- `ValueSlider` in `Adjustments.swift` remains the common native slider. `AdjustmentValueBadge`, `AdjustmentResetControl` and `FaceControlLayout` in `FacePanel.swift` supply the approved badge, reset style and dimensions for Face, Warp and Heal Spot. Continue reusing these parts when implementing an approved component.
 - Preserve each panel's placement: Face and Warp put Reset beside the value; Spot puts it below the value. Position retains its special canvas oval and two-axis reset without a numeric badge.
 - Sharing presentation does not share reset behavior. Face sliders reset to zero within the existing image undo boundary. Warp brush settings reset to 0.22/1 (display 33/100), and Spot brush size resets to 0.025 (display 28), without an image undo step. Warp's Reset Face remains a separate selected-face image operation. Keep each control's existing thresholds and availability checks rather than deriving them from rounded badge text or adding a blanket no-face lock.
 
@@ -209,7 +210,7 @@ Behavior that must remain intact:
 
 ## Adjust → Crop: approved Shape rail
 
-The user explicitly selected **Shape rail** after reviewing two editor-context proposals, Shape rail and Pinned modes, on 2026-10-24. Only the photo editor opts into the new styling (`photoCropStyle: true`); video retains its original panel.
+The user explicitly selected **Shape rail** after reviewing two editor-context proposals, Shape rail and Pinned modes, on 2026-10-24. At first only the photo editor used it; the video editor shares it since 2026-12-16.
 
 - All ten options stay in their existing order: Original, Free, 1:1, 4:5, 3:4, 2:3, 9:16, 4:3, 3:2, 16:9.
 - Each ratio has its existing 26 pt outline/icon above an 11 pt system caption, in a minimum 58 × 58 pt tile with a 14 pt continuous radius. Selection adds a 12% accent fill, accent foreground, semibold caption, and a 14 × 2 pt underline 3 pt above the bottom. Tiles have 4 pt spacing and retain horizontal scrolling and initial centering on the current ratio.
@@ -222,7 +223,7 @@ The approved review includes light/dark, Original/reset unavailable, changed/res
 
 ## Adjust → Rotate & Straighten: approved Action row
 
-The user explicitly selected **Action row** after reviewing Action row and Split controls. This styling is enabled only for the photo editor (`photoRotateStyle: true`); video and the other Adjust sections keep their existing controls.
+The user explicitly selected **Action row** after reviewing Action row and Split controls. At first only the photo editor used it; the video editor shares it since 2026-12-16.
 
 - Four 44 × 44 pt controls show Turn left, Turn right, Flip across, and Flip upside down. Their short captions are Left, Right, Across, and Up/down. Turns are momentary actions; active flips have soft accent fill and a short underline, computed in the displayed orientation.
 - Reset Rotate clears turns, both flips and straighten through the original `AdjustTool.rotate.reset` and undo callback. It does not clear crop or color settings. Reset all retains its existing scope over all Adjust settings. Existing availability and busy guards remain.
@@ -239,7 +240,7 @@ Mockup QA covered default and adjusted light/dark appearances, quarter turns, fl
 
 ## Adjust → Light and color: approved Focused slider hybrid
 
-The user reviewed two editor-context proposals, chose the focused slider with visible changed values, then approved the combined mockup and requested commit/push. Only the photo editor opts in (`photoColorStyle: true`), and only while Brightness, Contrast, Saturation, or Warmth is selected. Crop and Rotate retain their approved controls and subtool row; video retains its original presentation.
+The user reviewed two editor-context proposals, chose the focused slider with visible changed values, then approved the combined mockup and requested commit/push. At first only the photo editor used it (the video editor shares it since 2026-12-16), and only while Brightness, Contrast, Saturation, or Warmth is selected. Crop and Rotate retain their approved controls and subtool row.
 
 - The selected tool has a 44 pt header with a 15 pt medium label, a 44 × 32 pt signed value badge, a 44 × 44 pt Reset control, and the existing Reset all action. Neutral values use secondary styling; edited values use accent foreground and a 12% accent backing. Action corners remain 14 pt and value-badge corners 10 pt. A compact Reset all width is available through `ViewThatFits`.
 - One full-width native `ValueSlider` sits below, with −100 / 0 / +100 endpoint labels. All four retain their continuous internal **−1...1** ranges, **0** neutral, rounded signed −100...+100 display, existing zero catch, haptics, bindings, rendering callbacks, and per-drag undo grouping. The shared slider implementation is unchanged; only its duplicate inline output is hidden here.

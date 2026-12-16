@@ -11,16 +11,20 @@ final class VideoLookTests: XCTestCase {
         preview.adjust.turns = 1
         preview.comparing = true
 
-        let export = LookBox(look: preview.look, adjust: preview.adjust)
+        preview.autoTone = AutoTone(gamma: 0.8)
+
+        let export = LookBox(look: preview.look, adjust: preview.adjust, autoTone: preview.autoTone)
         let expectedLook = preview.look
         let expectedAdjust = preview.adjust
         preview.look = LiveLook()
         preview.adjust = Adjustments()
+        preview.autoTone = nil
         preview.comparing = false
 
         XCTAssertFalse(export.comparing, "Hold to compare must never remove effects from an export.")
         XCTAssertEqual(export.look, expectedLook)
         XCTAssertEqual(export.adjust, expectedAdjust)
+        XCTAssertEqual(export.autoTone, AutoTone(gamma: 0.8), "The saved video needs the Auto that was previewed.")
     }
 
     func testFaceLinesFollowTheFrameOnScreenAndStayOutOfExports() {
@@ -42,6 +46,38 @@ final class VideoLookTests: XCTestCase {
         box.guideView = nil
         XCTAssertNil(box.lines(at: 1.05))
         XCTAssertNil(LookBox(look: box.look, adjust: box.adjust).guideView)
+    }
+
+    /// The photo and video editors share the Face panel but keep the values in different places.
+    @MainActor func testEveryFaceSliderMeansTheSameOnPhotosAndVideos() {
+        for a in FaceArea.allCases {
+            for option in a.subtabs {
+                guard let f = a.feature(option) else { XCTFail("\(a.rawValue) › \(option) has no slider"); continue }
+                XCTAssertEqual(f.title, option)
+                let model = EditorModel()
+                model[keyPath: f.value] = 0.5
+                var shape = FaceShape()
+                shape[keyPath: f.shape] = 0.5
+                XCTAssertEqual(model.sliderShape(keeping: FaceShape()), shape, "\(a.rawValue) › \(option)")
+            }
+        }
+    }
+
+    func testEveryFaceSliderMovesTheFaceBothWays() {
+        // A plain face-like cloud of points is enough: each slider must make handles, towards each end it offers.
+        let mesh = (0..<478).map { i -> CGPoint in
+            let angle = Double(i) * 2.4, r = 0.2 * (Double(i) / 478).squareRoot()
+            return CGPoint(x: 0.5 + r * cos(angle), y: 0.5 + r * sin(angle))
+        }
+        let face = LiveFaceTracker.geometry(mesh: mesh, depth: [CGFloat](repeating: 0, count: 478))
+        for f in FaceFeature.allCases where f != .position {
+            for end in [f.range.lowerBound, f.range.upperBound] where end != 0 {
+                var look = LiveLook()
+                look.shape[keyPath: f.shape] = end
+                let plan = LiveRenderer.plan(faces: [face], look: look, width: 400, height: 400, frame: RGBAImage(width: 400, height: 400))
+                XCTAssertFalse(plan.ops.isEmpty, "\(f.rawValue) at \(end) does nothing")
+            }
+        }
     }
 
     @MainActor func testStripAsksAgainForFramesItWasRefusedAndNeverShowsAGap() async {

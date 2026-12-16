@@ -26,7 +26,7 @@ enum CropRatio: String, CaseIterable, Identifiable {
 
 /// The Adjust settings, the same for photos and videos: crop, turn, flip and straighten, then light and colour.
 struct Adjustments: Equatable {
-    var auto: Float = 0         // 0...1, how much of Auto (AutoTone, found from the photo) is faded in
+    var auto: Float = 0         // 0...1, how much of Auto (AutoTone, found from the photo or video) is faded in
     var look: Look = .soft      // Looks: the look picked, and how much of it (0...1)
     var lookAmount: Float = 0
     var brightness: Float = 0   // -1...1
@@ -112,7 +112,7 @@ struct Adjustments: Equatable {
 
     /// `img` with the settings applied, its extent at the origin. `shape: false` leaves out the crop, turn, flip and
     /// straighten; `crop: false` leaves out only the crop (the Crop tool draws its frame over the whole picture).
-    /// `autoTone` is Auto's change for this photo; without it Auto is left out.
+    /// `autoTone` is Auto's change for this photo or video; without it Auto is left out.
     func apply(_ img: CIImage, shape: Bool = true, crop: Bool = true, autoTone: AutoTone? = nil) -> CIImage {
         var out = img
         if !colorOff {
@@ -228,8 +228,8 @@ enum AdjustTool: String, CaseIterable, Identifiable {
     /// The value as shown: Auto 0...100, the others −100...+100.
     func label(_ v: Float) -> String { oneWay ? "\(Int((v * 100).rounded()))" : ValueSlider.label(v) }
 
-    /// Tools only the photo editor has (Auto needs the photo to look at).
-    var photoOnly: Bool { self == .auto || self == .looks }
+    /// Tools left out of the row under Crop and Rotate, which has room for six.
+    var colorRowOnly: Bool { self == .auto || self == .looks }
 
     func isChanged(_ a: Adjustments) -> Bool {
         switch self {
@@ -258,9 +258,6 @@ struct AdjustPanel<Accessory: View>: View {
     @Binding var tool: AdjustTool
     var editing: (Bool) -> Void = { _ in }
     var freeCrop = true   // whether Free is offered (it needs the frame's handles, which only the photo editor has)
-    var photoCropStyle = false   // approved Shape rail, local to the photo editor
-    var photoRotateStyle = false // approved Action row, local to the photo editor
-    var photoColorStyle = false  // approved Focused slider hybrid, local to the photo editor
     @ViewBuilder var accessory: () -> Accessory
     @State private var cropEntry: (crop: CropRatio, rect: CGRect?)?   // the crop when Crop was opened, for Cancel
     @State private var lastTool: AdjustTool = .brightness              // where Done and Cancel go back to
@@ -269,16 +266,7 @@ struct AdjustPanel<Accessory: View>: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if photoRotateStyle && tool == .rotate {
-                if dynamicTypeSize.isAccessibilitySize {
-                    photoRotateStacked
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        photoRotateRows(compact: false)
-                        photoRotateRows(compact: true)
-                    }
-                }
-            } else if photoColorStyle, let path = tool.value {
+            if let path = tool.value {
                 if dynamicTypeSize.isAccessibilitySize {
                     photoColorHeaderStacked(path)
                 } else {
@@ -289,24 +277,20 @@ struct AdjustPanel<Accessory: View>: View {
                 }
                 if tool == .looks { lookPicker.dynamicTypeSize(.large) }   // a strip of looks, sized like a toolbar
                 photoColorSlider(path)
-            } else {
-                // Crop's header (title, Reset, Cancel, Done) works like a navigation bar: one size, items shown large on a long press.
-                if photoCropStyle && tool == .crop { photoCropHeader.dynamicTypeSize(.large) } else { header }
-                Group {
-                    switch tool {
-                    case .crop:
-                        if photoCropStyle { photoCropControls.dynamicTypeSize(.large) } else { cropControls }
-                    case .rotate: rotateControls
-                    default:
-                        ValueSlider(value: valueBinding(tool.value!), editing: editing)
-                            .accessibilityLabel(tool.rawValue)
-                    }
-                }
-                .frame(minHeight: 58)
-            }
-            if photoColorStyle && tool.value != nil {
                 photoColorToolRow.dynamicTypeSize(.large)   // a strip of tools, sized like a toolbar
             } else {
+                if tool == .crop {
+                    // Crop's header (title, Reset, Cancel, Done) works like a navigation bar: one size, items shown large on a long press.
+                    photoCropHeader.dynamicTypeSize(.large)
+                    photoCropControls.dynamicTypeSize(.large).frame(minHeight: 58)
+                } else if dynamicTypeSize.isAccessibilitySize {
+                    photoRotateStacked
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        photoRotateRows(compact: false)
+                        photoRotateRows(compact: true)
+                    }
+                }
                 toolRow.dynamicTypeSize(.large)
             }
         }
@@ -320,32 +304,7 @@ struct AdjustPanel<Accessory: View>: View {
 
     // MARK: Parts
 
-    private var header: some View {
-        HStack(spacing: 8) {
-            Text(tool.rawValue).font(.headline)
-            ResetButton(label: "Reset \(tool.rawValue)") { change { $0 = tool.reset($0) } }
-                .disabled(!tool.isChanged(adjust))
-            Spacer()
-            if tool == .crop {
-                // Cancel puts the crop back as it was when Crop opened; Done keeps it. Both show the cropped photo.
-                Button("Cancel") { cancelCrop() }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityLabel("Cancel crop")
-                Button("Done") { confirmCrop() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .accessibilityLabel("Done cropping")
-            } else {
-                PanelTextButton(title: "Reset all") { change { $0 = Adjustments() } }
-                    .disabled(adjust.isOff)
-                accessory()
-            }
-        }
-        .frame(height: 36)
-    }
-
-    /// Photo-editor-only Crop actions. Reset availability and all action callbacks stay the same.
+    /// Crop's actions: Cancel puts the crop back as it was when Crop opened; Done keeps it.
     private var photoCropHeader: some View {
         HStack(spacing: 8) {
             Text("Crop").font(.body.weight(.medium))
@@ -404,7 +363,7 @@ struct AdjustPanel<Accessory: View>: View {
     /// The tools inside Adjust; the picked one is in the accent colour, and a dot marks a changed one.
     private var toolRow: some View {
         HStack(spacing: 0) {
-            ForEach(AdjustTool.allCases.filter { !$0.photoOnly }) { t in
+            ForEach(AdjustTool.allCases.filter { !$0.colorRowOnly }) { t in
                 let on = t == tool
                 Button {
                     withMovement { tool = t }
@@ -680,37 +639,6 @@ struct AdjustPanel<Accessory: View>: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private var cropControls: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
-                    ForEach(CropRatio.allCases.filter { freeCrop || $0 != .free }) { r in
-                        let on = adjust.crop == r
-                        Button {
-                            change { $0.crop = r; $0.cropRect = nil }
-                        } label: {
-                            VStack(spacing: 5) {
-                                Group {
-                                    if r == .free { Image(systemName: "crop") } else { RatioIcon(ratio: r.value) }
-                                }
-                                .frame(width: 26, height: 26)
-                                Text(r.rawValue).font(.caption2).lineLimit(1).fixedSize()
-                            }
-                            .foregroundStyle(on ? Color.accentText : Color.textSecondary)
-                            .frame(minWidth: 50).padding(.vertical, 4)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .id(r)
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                    }
-                }
-            }
-            .onAppear { proxy.scrollTo(adjust.crop, anchor: .center) }
-        }
-        .sensoryFeedback(.selection, trigger: adjust.crop)
-    }
-
     /// The approved Shape rail keeps the original order, ratios, and one-step crop changes.
     private var photoCropControls: some View {
         ScrollViewReader { proxy in
@@ -798,7 +726,7 @@ struct AdjustPanel<Accessory: View>: View {
         HStack(spacing: 4) { photoRotateActionButtons }.frame(minHeight: 44)
     }
 
-    /// Photo-editor-only Action row. The compact layout keeps every target at least 44 points.
+    /// The approved Action row. The compact layout keeps every target at least 44 points.
     private func photoRotateRows(compact: Bool) -> some View {
         VStack(spacing: 6) {
             HStack(spacing: 4) {
@@ -896,32 +824,6 @@ struct AdjustPanel<Accessory: View>: View {
         }
     }
 
-    private var rotateControls: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 6) {
-                squareButton("rotate.left", "Turn left") { change { $0.turns = ($0.turns + 3) % 4; $0.cropRect = nil } }
-                squareButton("rotate.right", "Turn right") { change { $0.turns = ($0.turns + 1) % 4; $0.cropRect = nil } }
-                // Flips are made before the turn, so after a quarter turn the other one looks right on screen.
-                squareButton("arrow.left.and.right.righttriangle.left.righttriangle.right", "Flip across") {
-                    change { if $0.turns % 2 == 1 { $0.flippedV.toggle() } else { $0.flipped.toggle() } }
-                }
-                squareButton("arrow.up.and.down.righttriangle.up.righttriangle.down", "Flip upside down") {
-                    change { if $0.turns % 2 == 1 { $0.flipped.toggle() } else { $0.flippedV.toggle() } }
-                }
-            }
-            ValueSlider(value: valueBinding(\.straighten), label: Self.degrees, editing: editing)
-                .accessibilityLabel("Straighten")
-        }
-    }
-
-    private func squareButton(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).frame(width: 24, height: 24)
-        }
-        .buttonStyle(.bordered)
-        .accessibilityLabel(label)
-    }
-
     // MARK: Changes
 
     /// One change, made as a single step (an undo step in the photo editor).
@@ -945,8 +847,8 @@ struct AdjustPanel<Accessory: View>: View {
 }
 
 extension AdjustPanel where Accessory == EmptyView {
-    init(adjust: Binding<Adjustments>, tool: Binding<AdjustTool>, editing: @escaping (Bool) -> Void = { _ in }, freeCrop: Bool = true, photoCropStyle: Bool = false, photoRotateStyle: Bool = false, photoColorStyle: Bool = false) {
-        self.init(adjust: adjust, tool: tool, editing: editing, freeCrop: freeCrop, photoCropStyle: photoCropStyle, photoRotateStyle: photoRotateStyle, photoColorStyle: photoColorStyle, accessory: { EmptyView() })
+    init(adjust: Binding<Adjustments>, tool: Binding<AdjustTool>, editing: @escaping (Bool) -> Void = { _ in }, freeCrop: Bool = true) {
+        self.init(adjust: adjust, tool: tool, editing: editing, freeCrop: freeCrop, accessory: { EmptyView() })
     }
 }
 

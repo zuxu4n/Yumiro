@@ -109,6 +109,20 @@ struct AutoTone: Equatable {
         return t
     }
 
+    /// One change for a whole video, from frames spread over it. They're weighed together as one picture and the change
+    /// is kept, so it's the same on every frame: worked out frame by frame it would flicker. Frames far darker than the
+    /// video's typical one (a fade or a black gap) are left out, or they'd make Auto brighten everything else.
+    static func analyse(_ frames: [CGImage]) -> AutoTone? {
+        guard let w = frames.map(\.width).max(), let h = frames.map(\.height).max() else { return nil }
+        let pictures = frames.map { RGBAImage(cgImage: $0, exactWidth: w, exactHeight: h).pixels }
+        let greens = pictures.map { p in stride(from: 1, to: p.count, by: 4).reduce(0) { $0 + Int(p[$1]) } }   // how bright each is
+        let typical = greens.sorted()[greens.count / 2]
+        let kept = zip(pictures, greens).filter { Double($1) >= 0.4 * Double(typical) }.map(\.0)
+        var sheet = RGBAImage(width: w, height: h * kept.count)
+        sheet.pixels = kept.flatMap { $0 }
+        return analyse(sheet)
+    }
+
     /// `img` with this change faded in by `k` (0...1). The radius follows the image's size, so the preview and the
     /// full-size photo look the same.
     func apply(_ img: CIImage, strength k: Float) -> CIImage {

@@ -17,16 +17,23 @@ final class LookBox: @unchecked Sendable {
     private var _comparing = false
     private var _scrubbing = false
     private var _adjust = Adjustments()
+    private var _autoTone: AutoTone?
     private var _guideView: CGSize?
     private var _lines: [FaceLines] = []   // oldest drawn first
-    init(look: LiveLook = LiveLook(), adjust: Adjustments = Adjustments()) {
+    init(look: LiveLook = LiveLook(), adjust: Adjustments = Adjustments(), autoTone: AutoTone? = nil) {
         _look = look
         _adjust = adjust
+        _autoTone = autoTone
     }
 
     var adjust: Adjustments {
         get { lock.lock(); defer { lock.unlock() }; return _adjust }
         set { lock.lock(); _adjust = newValue; lock.unlock() }
+    }
+    /// Adjust › Auto's change for this video, the same on every frame.
+    var autoTone: AutoTone? {
+        get { lock.lock(); defer { lock.unlock() }; return _autoTone }
+        set { lock.lock(); _autoTone = newValue; lock.unlock() }
     }
     var look: LiveLook {
         get { lock.lock(); defer { lock.unlock() }; return _look }
@@ -99,6 +106,11 @@ final class LookCompositor: NSObject, AVVideoCompositing {
     private var lastTime = -Double.infinity   // the last frame its faces were followed in
     private var scrubbed = false              // the last one was drawn while scrubbing
     private var hadFaces = false
+    private var drawn = 0, spent = 0.0, slowest = 0.0   // frames drawn and their milliseconds, for the timings log
+
+    deinit {
+        if drawn >= 60 { CameraController.log(["video_frames": Double(drawn), "video_ms": spent / Double(drawn), "video_slowest_ms": slowest]) }
+    }
 
     let sourcePixelBufferAttributes: [String: any Sendable]? = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
     let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [
@@ -109,6 +121,11 @@ final class LookCompositor: NSObject, AVVideoCompositing {
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
         queue.async { [self] in
+            let start = Date()
+            defer {
+                let ms = Date().timeIntervalSince(start) * 1000
+                drawn += 1; spent += ms; slowest = max(slowest, ms)
+            }
             guard let ins = request.videoCompositionInstruction as? LookInstruction,
                   let src = request.sourceFrame(byTrackID: ins.trackID),
                   let upright = request.renderContext.newPixelBuffer() else {
@@ -117,7 +134,15 @@ final class LookCompositor: NSObject, AVVideoCompositing {
             let w = CVPixelBufferGetWidth(upright), h = CVPixelBufferGetHeight(upright)
             var img = CIImage(cvPixelBuffer: src).oriented(ins.orientation)
             img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-            if !ins.box.comparing { img = ins.box.adjust.apply(img) }   // crop, turn, flip, light and colour
+            if !ins.box.comparing {   // crop, turn, flip, light and colour
+                let adjust = ins.box.adjust
+                if adjust.auto > 0.001, ins.box.autoTone == nil {   // none of the strip's frames came: this one decides for all
+                    let k = 240 / max(img.extent.width, img.extent.height)
+                    let small = img.transformed(by: CGAffineTransform(scaleX: k, y: k))
+                    ins.box.autoTone = ci.createCGImage(small, from: small.extent.integral).flatMap { AutoTone.analyse([$0]) }
+                }
+                img = adjust.apply(img, autoTone: ins.box.autoTone)
+            }
             img = img.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / img.extent.width, y: CGFloat(h) / img.extent.height))
             ci.render(img, to: upright, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: CGColorSpaceCreateDeviceRGB())
 

@@ -189,7 +189,7 @@ final class EditorModel: ObservableObject {
     }
 
     /// `base` (for its pushes) with the sliders' current values.
-    private func sliderShape(keeping base: FaceShape) -> FaceShape {
+    func sliderShape(keeping base: FaceShape) -> FaceShape {
         var v = base
         v.slim = slim; v.eyes = eyes; v.nose = nose
         v.eyeWidth = eyeWidth; v.eyeHeight = eyeHeight; v.eyeTilt = eyeTilt; v.eyeDistance = eyeDistance

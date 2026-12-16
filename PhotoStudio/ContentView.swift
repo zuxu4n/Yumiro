@@ -131,12 +131,6 @@ struct ContentView: View {
 
     // MARK: Editor
 
-    /// Footers (guidance beside Reset all) stack at the accessibility text sizes, where they can't share a row.
-    private var footerLayout: AnyLayout {
-        dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
-    }
-
     /// The tool panel at its own height, and scrolling once it would take more than `maxHeight` (large text sizes),
     /// so the photo always keeps most of the screen.
     private func toolPanelArea(maxHeight: CGFloat) -> some View {
@@ -234,37 +228,6 @@ struct ContentView: View {
         .padding(.horizontal, Space.m)
         .frame(height: 52)
         .accessibilityElement(children: .contain)
-    }
-
-    /// Local to the photo editor: 44-point targets with system light and dark colours.
-    private struct PhotoEditorTopBarButtonStyle: ButtonStyle {
-        @Environment(\.isEnabled) private var isEnabled
-        var primary = false
-        var neutral = false
-
-        init(primary: Bool = false, neutral: Bool = false) {
-            self.primary = primary
-            self.neutral = neutral
-        }
-
-        private var foreground: Color {
-            if !isEnabled { return Color(.tertiaryLabel) }
-            if primary { return .white }
-            return neutral ? .secondary : .accentColor
-        }
-
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .font(primary ? .body.weight(.semibold) : .system(size: 20))
-                .foregroundStyle(foreground)
-                .frame(minWidth: primary ? 76 : 44, minHeight: 44)
-                .background {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(primary ? Color.accentColor.opacity(isEnabled ? 1 : 0.35) : Color(.secondarySystemBackground))
-                }
-                .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .opacity(configuration.isPressed ? 0.7 : 1)
-        }
     }
 
     private func closePhoto() {
@@ -791,25 +754,12 @@ struct ContentView: View {
                     HintText(healCaption)
                 }
             case .face:
-                VStack(alignment: .leading, spacing: 0) {
-                    areaTabs
-                    subtabChips
-                    if feature == .position {
-                        positionFaceControls
-                    } else if let f = feature {
-                        focusedFaceControls(f, category: area)
-                    } else {
-                        VStack(alignment: .leading, spacing: Space.xs) {
-                            Color.clear.frame(minHeight: FaceControlLayout.rowHeight)
-                            faceControlFooter(unavailable: true)
-                        }
-                    }
-                }
+                facePanel
             case .adjust:
                 AdjustPanel(adjust: $model.adjust, tool: $model.adjustTool, editing: { e in
                     sliding = e
                     model.sliderEditing(e)
-                }, photoCropStyle: true, photoRotateStyle: true, photoColorStyle: true)
+                })
                 .disabled(model.busy != nil)
                 .onChange(of: model.adjust) { old, new in
                     // Moving the crop frame in Crop changes only the frame on top; the picture under it stays.
@@ -875,281 +825,42 @@ struct ContentView: View {
         .onChange(of: model.blurMode) { _, _ in model.updateBlurOverlay() }
     }
 
-    private var subtab: String { subtabs[area] ?? area.subtabs[0] }
-    /// The working slider behind the picked subtab, if one is built yet.
-    private var feature: FaceFeature? { area.feature(subtab) }
+    /// The working slider behind the picked Face subtab.
+    private var feature: FaceFeature? { area.feature(subtabs[area] ?? area.subtabs[0]) }
 
-    /// Whether any slider in this main tab (or behind this subtab) is moved on the selected face.
-    private func changed(_ a: FaceArea, _ sub: String? = nil) -> Bool {
-        (sub.map { [a.feature($0)] } ?? a.subtabs.map(a.feature)).contains { f in
-            guard let f else { return false }
-            return f == .position ? model.positionMoved : abs(model[keyPath: f.value]) > 0.001
+    private var facePanel: some View {
+        FacePanel(area: $area, subtabs: $subtabs,
+                  value: { f in Binding(get: { model[keyPath: f.value] }, set: { model[keyPath: f.value] = $0 }) },
+                  edited: { $0 == .position ? model.positionMoved : abs(model[keyPath: $0.value]) > 0.001 },
+                  busy: model.busy != nil,
+                  unavailable: { model.faceCount == 0 ? "No face found in this photo"
+                      : $0.needsMesh && !model.selectedHasMesh ? "Couldn't map this face closely enough for \($0.title). Try a sharper photo with the face towards the camera" : nil },
+                  whichFace: model.faceCount > 1 ? "Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch" : nil,
+                  canResetAll: model.faceSlidersMoved, resetAll: model.resetFaceSliders,
+                  editing: { sliding = $0; model.sliderEditing($0) }) {
+            positionRow
         }
     }
 
-    /// Stacked rails keep selection separate from edits on the selected face.
-    private var areaTabs: some View {
-        ScrollViewReader { proxy in
-            FaceNavigationRail {
-                HStack(spacing: Space.xs) {
-                    ForEach(FaceArea.allCases) { a in
-                        faceNavigationButton(a.rawValue, selected: a == area, edited: changed(a), category: true) {
-                            withMovement { area = a }
-                        }
-                        .id(a)
-                    }
-                }
-            }
-            .onAppear { proxy.scrollTo(area, anchor: .center) }
-            .onChange(of: area) { _, a in withMovement { proxy.scrollTo(a, anchor: .center) } }
-        }
-        .sensoryFeedback(.selection, trigger: area)
-    }
-
-    /// Reopening a category reveals its remembered option, including options beyond the visible edge.
-    private var subtabChips: some View {
-        ScrollViewReader { proxy in
-            FaceNavigationRail {
-                HStack(spacing: Space.xs) {
-                    ForEach(area.subtabs, id: \.self) { sub in
-                        faceNavigationButton(sub, selected: sub == subtab, edited: changed(area, sub), category: false) {
-                            subtabs[area] = sub
-                        }
-                        .id(sub)
-                    }
-                }
-            }
-            .onAppear { proxy.scrollTo(subtab, anchor: .center) }
-            .onChange(of: subtab) { _, sub in withMovement { proxy.scrollTo(sub, anchor: .center) } }
-            .id(area)
-        }
-        .sensoryFeedback(.selection, trigger: subtab)
-    }
-
-    private func faceNavigationButton(_ title: String, selected: Bool, edited: Bool, category: Bool,
-                                      action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font((category ? Font.subheadline : Font.footnote).weight(selected ? .semibold : .regular))
-                    .lineLimit(1).fixedSize()
-                if edited {
-                    Circle().fill(Color.secondary).frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-                }
-            }
-            .foregroundStyle(selected ? Color.accentText : Color.textSecondary)
-            .padding(.horizontal, Space.m)
-            .frame(minWidth: category ? 54 : 58)
-            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
-            .frame(minHeight: 32)
-            .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.accentColor.opacity(selected ? 0.12 : 0))
-            }
-            .overlay(alignment: .bottom) {
-                if selected {
-                    Capsule().fill(Color.accentColor).frame(width: 14, height: 2)
-                        .padding(.bottom, 3)
-                }
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(FaceNavigationButtonStyle())
-        .accessibilityLabel(title)
-        .accessibilityValue(edited ? "Edits applied" : "")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private struct FaceNavigationButtonStyle: ButtonStyle {
-        @Environment(\.isEnabled) private var isEnabled
-
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label.opacity(!isEnabled ? 0.45 : configuration.isPressed ? 0.7 : 1)
-        }
-    }
-
-    private struct FaceRailEdges: Equatable {
-        var leading = false
-        var trailing = false
-    }
-
-    /// Edge fades describe actual horizontal overflow without intercepting navigation touches.
-    private struct FaceNavigationRail<Content: View>: View {
-        @State private var edges = FaceRailEdges()
-        private let content: Content
-
-        init(@ViewBuilder content: () -> Content) { self.content = content() }
-
-        var body: some View {
-            ScrollView(.horizontal, showsIndicators: false) { content }
-                .onScrollGeometryChange(for: FaceRailEdges.self) { geometry in
-                    FaceRailEdges(leading: geometry.visibleRect.minX > 1,
-                                  trailing: geometry.visibleRect.maxX < geometry.contentSize.width - 1)
-                } action: { _, new in edges = new }
-                .overlay(alignment: .leading) {
-                    if edges.leading { fade(from: .leading, to: .trailing) }
-                }
-                .overlay(alignment: .trailing) {
-                    if edges.trailing { fade(from: .trailing, to: .leading) }
-                }
-                .fixedSize(horizontal: false, vertical: true)   // as tall as its buttons, which grow with the text
-        }
-
-        private func fade(from start: UnitPoint, to end: UnitPoint) -> some View {
-            LinearGradient(colors: [Color(.systemBackground), .clear], startPoint: start, endPoint: end)
-                .frame(width: Space.l)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
-
-    /// Every Face slider uses the approved Nose layout; the selected rail option supplies the visible label.
-    private func focusedFaceControls(_ f: FaceFeature, category: FaceArea) -> some View {
-        let value = model[keyPath: f.value]
-        let edited = abs(value) > 0.001
-        let unavailable = model.busy != nil || (f.needsMesh && !model.selectedHasMesh)
-        let directions = f.directions
-        let oneWay = f.range.lowerBound == 0
-        let valueLabel = oneWay ? String(Int((value * 100).rounded())) : ValueSlider.label(value)
-        let directionHint = oneWay
-            ? "Left: \(directions.negative). Zero is neutral. Right: \(directions.positive)."
-            : "Negative: \(directions.negative). Zero is neutral. Positive: \(directions.positive)."
-        let hint = f.explanation + " " + directionHint
-        let binding = Binding(get: { model[keyPath: f.value] }, set: { model[keyPath: f.value] = $0 })
-
-        return VStack(alignment: .leading, spacing: Space.xs) {
-            HStack(spacing: Space.s) {
-                ValueSlider(value: binding, range: f.range, reset: 0, editing: { editing in
-                    sliding = editing
-                    model.sliderEditing(editing)
-                }, showsValue: false)
-                .overlay(alignment: oneWay ? .bottomLeading : .bottom) {
-                    Capsule().fill(unavailable ? Color(.tertiaryLabel) : Color.secondary)
-                        .frame(width: 1.5, height: 9).padding(.bottom, 1)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
-                .disabled(unavailable)
-                .accessibilityLabel("\(category.rawValue), \(f.title)")
-                .accessibilityValue(valueLabel + (edited ? "" : ", neutral"))
-                .accessibilityHint(hint)
-
-                adjustmentValueBadge(valueLabel, edited: edited, unavailable: unavailable)
-
-                adjustmentResetControl(label: "Reset \(category.rawValue) \(f.title)",
-                                       disabled: abs(value) < 0.001 || unavailable) {
-                    model.sliderEditing(true)
-                    model[keyPath: f.value] = 0
-                    model.sliderEditing(false)
-                }
-            }
-            .frame(minHeight: FaceControlLayout.rowHeight)
-
-            faceControlFooter(directions: directions, unavailable: unavailable)
-        }
-    }
-
-    /// Position keeps its canvas oval and existing two-axis reset, with the same row/footer geometry as sliders.
-    private var positionFaceControls: some View {
+    /// Position keeps its canvas oval and existing two-axis reset, with the same row geometry as the sliders.
+    private var positionRow: some View {
         let unavailable = model.busy != nil || !model.selectedHasMesh
 
-        return VStack(alignment: .leading, spacing: Space.xs) {
-            HStack(spacing: Space.s) {
-                Text("Drag the oval around the head")
-                    .font(.subheadline)
-                    .foregroundStyle(unavailable ? Color(.tertiaryLabel) : Color.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                adjustmentResetControl(label: "Reset Position", disabled: !model.positionMoved || unavailable,
-                                       hint: "Returns the oval to the center") {
-                    model.resetPosition()
-                }
-            }
-            .frame(minHeight: FaceControlLayout.rowHeight)
-            // The oval is dragged on the photo; VoiceOver and keyboard users move it in steps instead.
-            .accessibilityElement(children: .contain)
-            .accessibilityAction(named: "Move oval left") { model.nudgePosition(dx: -1, dy: 0) }
-            .accessibilityAction(named: "Move oval right") { model.nudgePosition(dx: 1, dy: 0) }
-            .accessibilityAction(named: "Move oval up") { model.nudgePosition(dx: 0, dy: -1) }
-            .accessibilityAction(named: "Move oval down") { model.nudgePosition(dx: 0, dy: 1) }
-
-            faceControlFooter(unavailable: unavailable)
+        return HStack(spacing: Space.s) {
+            Text("Drag the oval around the head")
+                .font(.subheadline)
+                .foregroundStyle(unavailable ? Color(.tertiaryLabel) : Color.primary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            AdjustmentResetControl(label: "Reset Position", disabled: !model.positionMoved || unavailable,
+                                   hint: "Returns the oval to the center") { model.resetPosition() }
         }
-    }
-
-    /// Face, Warp and Spot share value and reset styling so their control states stay consistent.
-    private func adjustmentValueBadge(_ label: String, edited: Bool, unavailable: Bool) -> some View {
-        Text(label)
-            .font(.subheadline.weight(.medium).monospacedDigit())
-            .foregroundStyle(unavailable ? Color(.tertiaryLabel) : edited ? Color.accentText : Color.textSecondary)
-            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
-            .frame(minWidth: FaceControlLayout.valueWidth, minHeight: FaceControlLayout.valueHeight)
-            .fixedSize()
-            .background {
-                RoundedRectangle(cornerRadius: FaceControlLayout.valueRadius, style: .continuous)
-                    .fill(edited && !unavailable ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
-            }
-            .accessibilityHidden(true)
-    }
-
-    private func adjustmentResetControl(label: String, disabled: Bool,
-                                        hint: String = "Returns only this adjustment to zero",
-                                        action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "arrow.counterclockwise")
-        }
-        .buttonStyle(PhotoEditorTopBarButtonStyle())
-        .disabled(disabled)
-        .accessibilityLabel(label)
-        .accessibilityHint(hint)
-    }
-
-    private func faceControlFooter(directions: (negative: String, positive: String)? = nil,
-                                   unavailable: Bool) -> some View {
-        footerLayout {
-            Group {
-                if model.busy != nil {
-                    HintText("Available when processing finishes")
-                } else if unavailable || model.faceCount == 0 {
-                    HintText(faceCaption)
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if let directions {
-                            HStack(alignment: .top, spacing: Space.xs) {
-                                Text(directions.negative)
-                                Spacer(minLength: Space.xs)
-                                Text(directions.positive).multilineTextAlignment(.trailing)
-                            }
-                            .font(.footnote).foregroundStyle(Color.textSecondary)
-                            .accessibilityHidden(true)
-                        } else {
-                            HintText(feature?.hint ?? faceCaption)
-                        }
-                        if model.faceCount > 1 {
-                            Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
-                                .font(.caption2).foregroundStyle(Color.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            PanelTextButton(title: "Reset all") { model.resetFaceSliders() }
-                .disabled(!model.faceSlidersMoved || model.busy != nil)
-                .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : FaceControlLayout.accessoryWidth, alignment: .trailing)
-        }
-        .frame(minHeight: FaceControlLayout.footerHeight)
-    }
-
-    private var faceCaption: String {
-        if model.faceCount == 0 { return "No face found in this photo" }
-        if !model.reshaping, feature == nil { return "\(area.rawValue) \(subtab) is coming soon" }
-        if !model.reshaping, let f = feature, f.needsMesh, !model.selectedHasMesh { return "Couldn't map this face closely enough for \(subtab). Try a sharper photo with the face towards the camera" }
-        let hint = model.reshaping ? "" : feature?.hint ?? ""
-        if model.faceCount == 1 { return hint }
-        let which = "Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch"
-        return hint.isEmpty ? which : "\(hint) · \(which)"
+        .frame(minHeight: FaceControlLayout.rowHeight)
+        // The oval is dragged on the photo; VoiceOver and keyboard users move it in steps instead.
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(named: "Move oval left") { model.nudgePosition(dx: -1, dy: 0) }
+        .accessibilityAction(named: "Move oval right") { model.nudgePosition(dx: 1, dy: 0) }
+        .accessibilityAction(named: "Move oval up") { model.nudgePosition(dx: 0, dy: -1) }
+        .accessibilityAction(named: "Move oval down") { model.nudgePosition(dx: 0, dy: 1) }
     }
 
     /// Stacked brush settings reuse Face's controls without adding image undo steps.
@@ -1160,7 +871,7 @@ struct ContentView: View {
             warpParameter("Strength", value: $model.reshapeStrength, range: 0.1...1, reset: 1,
                           hint: "Changes how far the face moves with your drag. Lower is gentler; higher is stronger.")
 
-            footerLayout {
+            FooterStack {
                 VStack(alignment: .leading, spacing: 0) {
                     if model.busy != nil {
                         HintText("Available after processing.\nYour settings are kept.")
@@ -1211,9 +922,9 @@ struct ContentView: View {
                 .accessibilityValue(valueLabel + (edited ? "" : ", default"))
                 .accessibilityHint(hint + " Default is \(resetLabel).")
 
-                adjustmentValueBadge(valueLabel, edited: edited, unavailable: unavailable)
+                AdjustmentValueBadge(label: valueLabel, edited: edited, unavailable: unavailable)
 
-                adjustmentResetControl(label: "Reset \(title)",
+                AdjustmentResetControl(label: "Reset \(title)",
                                        disabled: abs(value.wrappedValue - reset) < 0.001 || unavailable,
                                        hint: "Returns only \(title) to its default, \(resetLabel).") {
                     value.wrappedValue = reset
@@ -1252,7 +963,7 @@ struct ContentView: View {
                     .accessibilityValue(valueLabel + (edited ? "" : ", default"))
                     .accessibilityHint("Left: smaller. Right: larger. Default is 28. Tap a spot to heal. Pinch to zoom.")
 
-                    adjustmentValueBadge(valueLabel, edited: edited, unavailable: unavailable)
+                    AdjustmentValueBadge(label: valueLabel, edited: edited, unavailable: unavailable)
                 }
                 .frame(minHeight: FaceControlLayout.rowHeight)
 
@@ -1274,7 +985,7 @@ struct ContentView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    adjustmentResetControl(label: "Reset brush size",
+                    AdjustmentResetControl(label: "Reset brush size",
                                            disabled: abs(model.brush - reset) < 0.001 || unavailable,
                                            hint: "Returns brush size to 28. Keeps healed spots.") {
                         model.brush = reset
@@ -1318,7 +1029,7 @@ struct ContentView: View {
             FaceNavigationRail {
                 HStack(spacing: Space.xs) {
                     ForEach(BodyOption.allCases) { o in
-                        faceNavigationButton(o.rawValue, selected: o == bodyOption, edited: abs(model[keyPath: o.value]) > 0.001, category: true) {
+                        FaceNavigationButton(title: o.rawValue, selected: o == bodyOption, edited: abs(model[keyPath: o.value]) > 0.001, category: true) {
                             bodyOption = o
                         }
                     }
@@ -1342,9 +1053,9 @@ struct ContentView: View {
                     .accessibilityValue(valueLabel + (edited ? "" : ", neutral"))
                     .accessibilityHint(f.explanation)
 
-                    adjustmentValueBadge(valueLabel, edited: edited, unavailable: unavailable)
+                    AdjustmentValueBadge(label: valueLabel, edited: edited, unavailable: unavailable)
 
-                    adjustmentResetControl(label: "Reset Body \(f.rawValue)", disabled: !edited || unavailable) {
+                    AdjustmentResetControl(label: "Reset Body \(f.rawValue)", disabled: !edited || unavailable) {
                         model.sliderEditing(true)
                         model[keyPath: f.value] = 0
                         model.sliderEditing(false)
@@ -1352,7 +1063,7 @@ struct ContentView: View {
                 }
                 .frame(minHeight: FaceControlLayout.rowHeight)
 
-                footerLayout {
+                FooterStack {
                     Group {
                         if model.busy != nil {
                             HintText("Available when processing finishes")
@@ -1399,7 +1110,7 @@ struct ContentView: View {
                 FaceNavigationRail {
                     HStack(spacing: Space.xs) {
                         ForEach(RetouchArea.allCases) { a in
-                            faceNavigationButton(a.rawValue, selected: a == retouchArea, edited: retouchChanged(a), category: true) {
+                            FaceNavigationButton(title: a.rawValue, selected: a == retouchArea, edited: retouchChanged(a), category: true) {
                                 withMovement { retouchArea = a }
                             }
                             .id(a)
@@ -1414,7 +1125,7 @@ struct ContentView: View {
                 FaceNavigationRail {
                     HStack(spacing: Space.xs) {
                         ForEach(retouchArea.subtabs, id: \.self) { option in
-                            faceNavigationButton(option, selected: option == sub, edited: retouchChanged(retouchArea, option), category: false) {
+                            FaceNavigationButton(title: option, selected: option == sub, edited: retouchChanged(retouchArea, option), category: false) {
                                 retouchSubtabs[retouchArea] = option
                                 if retouchArea == .hair, let shade = HairShade(rawValue: option) { model.setHairShade(shade) }
                                 if retouchArea == .liner, let style = LinerStyle.allCases.first(where: { $0.name == option }) { model.setLinerStyle(style) }
@@ -1465,9 +1176,9 @@ struct ContentView: View {
                 .accessibilityValue(valueLabel + (edited ? "" : ", neutral"))
                 .accessibilityHint(f.explanation + " Left: \(f.directions.negative). Right: \(f.directions.positive).")
 
-                adjustmentValueBadge(valueLabel, edited: edited, unavailable: unavailable)
+                AdjustmentValueBadge(label: valueLabel, edited: edited, unavailable: unavailable)
 
-                adjustmentResetControl(label: "Reset \(category.rawValue) \(f.title)",
+                AdjustmentResetControl(label: "Reset \(category.rawValue) \(f.title)",
                                        disabled: abs(value) < 0.001 || unavailable) {
                     model.sliderEditing(true)
                     model[keyPath: f.value] = 0
@@ -1476,7 +1187,7 @@ struct ContentView: View {
             }
             .frame(minHeight: FaceControlLayout.rowHeight)
 
-            footerLayout {
+            FooterStack {
                 Group {
                     if model.busy != nil {
                         HintText("Available when processing finishes")
@@ -1770,16 +1481,6 @@ extension Tool {
     }
 }
 
-/// Shared geometry for the approved Face, Warp and Spot controls. Reset targets use the top bar's 44 pt size.
-private enum FaceControlLayout {
-    static let rowHeight: CGFloat = 44
-    static let valueWidth: CGFloat = 44
-    static let valueHeight: CGFloat = 32
-    static let valueRadius: CGFloat = 10
-    static let footerHeight: CGFloat = 28
-    static let accessoryWidth: CGFloat = valueWidth + rowHeight + 2 * Space.s
-}
-
 /// The Body tool's sliders.
 private enum BodyOption: String, CaseIterable, Identifiable {
     case waist = "Waist", legs = "Legs", taller = "Taller"
@@ -1920,252 +1621,6 @@ private enum RetouchFeature {
         case .brows: return "Deepens and fills in the eyebrows."
         case .liner: return "Draws a crisp black line along each upper lash line with a wing: Natural is fine with a short flick, Winged a classic cat eye, Bold thick with a soft line under the outer lower lid. The slider fades it. Not drawn on closed eyes or over glasses."
         case .hair: return "Colours the hair with the picked shade, keeping its own highlights and strands. Works best on one person."
-        }
-    }
-}
-
-/// The Face tab's main tabs and their subtabs. Subtabs without a FaceFeature are buttons only for now.
-private enum FaceArea: String, CaseIterable, Identifiable {
-    case face = "Face", head = "Head", jaw = "Jaw", nose = "Nose", eyes = "Eyes", lips = "Lips", eyebrows = "Eyebrows", forehead = "Forehead"
-    var id: String { rawValue }
-
-    var subtabs: [String] {
-        switch self {
-        case .face: return ["Size", "Width", "Smile", "Position", "Perspective", "Smirk"]
-        case .head: return ["Size", "Width", "Height"]
-        case .jaw: return ["Jaw", "Jawline", "Chin", "Size", "Define", "Length"]
-        case .nose: return ["Size", "Width", "Narrow", "Lift", "Tip"]
-        case .eyes: return ["Size", "Width", "Height", "Tilt", "Distance"]
-        case .lips: return ["Size", "Height", "Width"]
-        case .eyebrows: return ["Thick", "Lift", "Shape", "Tilt", "Raise"]
-        case .forehead: return ["Height"]
-        }
-    }
-
-    /// The slider each subtab drives.
-    func feature(_ sub: String) -> FaceFeature? {
-        switch (self, sub) {
-        case (.face, "Size"): return .size
-        case (.face, "Width"): return .width
-        case (.face, "Smile"): return .smile
-        case (.face, "Position"): return .position
-        case (.face, "Perspective"): return .perspective
-        case (.face, "Smirk"): return .smirk
-        case (.head, "Size"): return .size
-        case (.head, "Width"): return .width
-        case (.head, "Height"): return .headHeight
-        case (.jaw, "Jaw"): return .jaw
-        case (.jaw, "Jawline"): return .slim
-        case (.jaw, "Chin"): return .chin
-        case (.jaw, "Size"): return .jawSize
-        case (.jaw, "Define"): return .define
-        case (.jaw, "Length"): return .jawLength
-        case (.nose, "Size"): return .noseSize
-        case (.nose, "Width"): return .noseWidth
-        case (.nose, "Narrow"): return .nose
-        case (.nose, "Lift"): return .noseLift
-        case (.nose, "Tip"): return .noseTip
-        case (.eyes, "Size"): return .eyes
-        case (.eyes, "Width"): return .eyeWidth
-        case (.eyes, "Height"): return .eyeHeight
-        case (.eyes, "Tilt"): return .eyeTilt
-        case (.eyes, "Distance"): return .eyeDistance
-        case (.lips, "Size"): return .lipSize
-        case (.lips, "Height"): return .lips
-        case (.lips, "Width"): return .lipWidth
-        case (.eyebrows, "Thick"): return .browThick
-        case (.eyebrows, "Lift"): return .browLift
-        case (.eyebrows, "Shape"): return .browShape
-        case (.eyebrows, "Tilt"): return .browTilt
-        case (.eyebrows, "Raise"): return .browRaise
-        case (.forehead, "Height"): return .forehead
-        default: return nil
-        }
-    }
-}
-
-/// The Face tab's sliders. Jawline and Eyes use Apple Vision's landmarks; the rest use MediaPipe's face mesh.
-private enum FaceFeature: String, CaseIterable, Identifiable {
-    case slim = "Slim", size = "Size", width = "Width", headHeight = "Head height", position = "Position", perspective = "Perspective", eyes = "Eyes", eyeWidth = "Eye width", eyeHeight = "Eye height",
-         eyeTilt = "Eye tilt", eyeDistance = "Eye distance", nose = "Nose",
-         noseSize = "Nose size", noseWidth = "Nose width", noseLift = "Nose lift", noseTip = "Nose tip", jaw = "Jaw",
-         chin = "Chin", jawSize = "Jaw size", define = "Define", jawLength = "Jaw length", lips = "Lips", lipSize = "Lip size",
-         lipWidth = "Lip width", browThick = "Brow thick", browLift = "Brow lift", browShape = "Brow shape", browTilt = "Brow tilt",
-         browRaise = "Brow raise", smile = "Smile", smirk = "Smirk",
-         forehead = "Forehead"
-    var id: String { rawValue }
-
-    var value: ReferenceWritableKeyPath<EditorModel, Float> {
-        switch self {
-        case .slim: return \.slim
-        case .size: return \.size
-        case .width: return \.width
-        case .headHeight: return \.headHeight
-        case .perspective: return \.perspective
-        case .position: return \.positionX   // Position has an oval on the photo instead of a slider
-        case .eyes: return \.eyes
-        case .eyeWidth: return \.eyeWidth
-        case .eyeHeight: return \.eyeHeight
-        case .eyeTilt: return \.eyeTilt
-        case .eyeDistance: return \.eyeDistance
-        case .nose: return \.nose
-        case .noseSize: return \.noseSize
-        case .noseWidth: return \.noseWidth
-        case .noseLift: return \.noseLift
-        case .noseTip: return \.noseTip
-        case .jaw: return \.jaw
-        case .chin: return \.chin
-        case .jawSize: return \.jawSize
-        case .define: return \.define
-        case .jawLength: return \.jawLength
-        case .lips: return \.lips
-        case .lipSize: return \.lipSize
-        case .lipWidth: return \.lipWidth
-        case .browThick: return \.browThick
-        case .browLift: return \.browLift
-        case .browShape: return \.browShape
-        case .browTilt: return \.browTilt
-        case .browRaise: return \.browRaise
-        case .smile: return \.smile
-        case .smirk: return \.smirk
-        case .forehead: return \.forehead
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .slim: return "Jawline"
-        case .jawSize: return "Size"
-        case .jawLength: return "Length"
-        case .lips: return "Height"
-        case .lipSize: return "Size"
-        case .lipWidth: return "Width"
-        case .browThick: return "Thick"
-        case .browLift: return "Lift"
-        case .browShape: return "Shape"
-        case .browTilt: return "Tilt"
-        case .browRaise: return "Raise"
-        case .forehead: return "Height"
-        case .headHeight: return "Height"
-        case .eyes: return "Size"
-        case .eyeWidth: return "Width"
-        case .eyeHeight: return "Height"
-        case .eyeTilt: return "Tilt"
-        case .eyeDistance: return "Distance"
-        case .nose: return "Narrow"
-        case .noseSize: return "Size"
-        case .noseWidth: return "Width"
-        case .noseLift: return "Lift"
-        case .noseTip: return "Tip"
-        case .jaw: return "Jaw"
-        default: return rawValue
-        }
-    }
-
-    /// Two-way sliders start in the middle: left makes it smaller, right bigger.
-    var range: ClosedRange<Float> {
-        [.slim, .size, .width, .headHeight, .perspective, .eyes, .eyeWidth, .eyeHeight, .eyeTilt, .eyeDistance, .noseSize, .noseWidth, .noseLift, .noseTip, .jaw, .chin, .jawSize, .jawLength, .lips, .lipSize, .lipWidth, .browThick, .browLift, .browShape, .browTilt, .browRaise, .smirk,
-         .forehead].contains(self) ? -1...1 : 0...1
-    }
-
-    var hint: String {
-        switch self {
-        case .size: return "Left smaller, right bigger"
-        case .width: return "Left narrower, right wider"
-        case .headHeight: return "Left shorter, right taller"
-        case .perspective: return "Left as if further away, right closer"
-        case .position: return "The head turns towards the oval"
-        case .smirk: return "Left lifts the left corner, right the right one"
-        case .slim: return "Left slimmer, right fuller"
-        case .eyes: return "Left smaller, right bigger"
-        case .eyeWidth: return "Left shorter, right longer, corner to corner"
-        case .eyeHeight: return "Left less open, right more open"
-        case .eyeTilt: return "Left outer corners down, right up"
-        case .eyeDistance: return "Left closer together, right further apart"
-        case .nose: return "Slims the bridge of the nose"
-        case .noseSize: return "Left smaller, right bigger"
-        case .noseWidth: return "Left narrower, right wider"
-        case .noseLift: return "Left tip down, right tip up"
-        case .noseTip: return "Left smaller tip, right bigger"
-        case .jaw: return "Left narrower, right wider"
-        case .chin: return "Left shorter, right longer"
-        case .jawSize: return "Left smaller, right bigger"
-        case .define: return "Tightens under the jaw and sharpens its corners"
-        case .jawLength: return "Left shorter, right longer"
-        case .lips: return "Left thinner, right fuller"
-        case .lipSize: return "Left smaller, right bigger"
-        case .lipWidth: return "Left narrower, right wider"
-        case .browThick: return "Left thinner, right thicker"
-        case .browLift: return "Left outer ends down, right up; inner ends stay"
-        case .browShape: return "Left flatter, right more arched"
-        case .browTilt: return "Left outer ends down, right up, turning about the middle"
-        case .browRaise: return "Left lower, right higher"
-        case .forehead: return "Left lower hairline, right higher"
-        default: return ""
-        }
-    }
-
-    var needsMesh: Bool { ![.slim, .eyes].contains(self) }   // these two fall back to Apple Vision's landmarks
-
-    /// Short endpoint words. One-way adjustments describe the original photo at their leading edge.
-    var directions: (negative: String, positive: String) {
-        switch self {
-        case .size, .eyes, .noseSize, .noseTip, .jawSize, .lipSize: return ("Smaller", "Larger")
-        case .width, .noseWidth, .jaw, .lipWidth: return ("Narrower", "Wider")
-        case .headHeight: return ("Shorter", "Taller")
-        case .perspective: return ("Farther", "Closer")
-        case .slim: return ("Slimmer", "Fuller")
-        case .eyeWidth, .chin, .jawLength: return ("Shorter", "Longer")
-        case .eyeHeight: return ("Less open", "More open")
-        case .eyeTilt, .noseLift, .browLift, .browTilt: return ("Down", "Up")
-        case .eyeDistance: return ("Closer", "Farther")
-        case .nose: return ("Original", "Slimmer")
-        case .define: return ("Original", "Defined")
-        case .lips: return ("Thinner", "Fuller")
-        case .browThick: return ("Thinner", "Thicker")
-        case .browShape: return ("Flatter", "Arched")
-        case .browRaise, .forehead: return ("Lower", "Higher")
-        case .smile: return ("Original", "More smile")
-        case .smirk: return ("Left corner", "Right corner")
-        case .position: return ("", "")   // Position keeps its canvas control, not a slider.
-        }
-    }
-
-    /// Anatomical guidance is announced with the slider; the normal visible footer stays as compact endpoint words.
-    var explanation: String {
-        switch self {
-        case .size: return "Scales the whole head, including hair."
-        case .width: return "Changes head width, including temples and hair."
-        case .headHeight: return "Changes head height from chin to hair."
-        case .position: return "The head turns towards the oval."
-        case .perspective: return "Changes the apparent camera distance to the face."
-        case .slim: return "Changes the fullness of the jawline."
-        case .eyes: return "Changes overall eye size."
-        case .eyeWidth: return "Changes eye length, corner to corner."
-        case .eyeHeight: return "Changes the eye opening."
-        case .eyeTilt: return "Tilts the outer eye corners."
-        case .eyeDistance: return "Changes the spacing between the eyes."
-        case .nose: return "Slims the nose bridge."
-        case .noseSize: return "Scales the whole nose."
-        case .noseWidth: return "Adjusts nostrils and wings."
-        case .noseLift: return "Moves the tip down or up."
-        case .noseTip: return "Changes the nose tip size."
-        case .jaw: return "Changes the width of the jaw corners."
-        case .chin: return "Changes chin length."
-        case .jawSize: return "Changes overall jaw size."
-        case .define: return "Tightens beneath the jaw and sharpens its corners."
-        case .jawLength: return "Changes the length of the lower face."
-        case .lips: return "Changes lip fullness."
-        case .lipSize: return "Changes overall mouth size."
-        case .lipWidth: return "Changes mouth width."
-        case .browThick: return "Changes eyebrow thickness."
-        case .browLift: return "Moves the outer brow ends; the inner ends stay."
-        case .browShape: return "Changes the eyebrow arch."
-        case .browTilt: return "Turns each brow about its middle."
-        case .browRaise: return "Moves the whole eyebrows lower or higher."
-        case .smile: return "Raises both mouth corners."
-        case .smirk: return "Raises the corner on the photo's left or right."
-        case .forehead: return "Moves the hairline to change forehead height."
         }
     }
 }
