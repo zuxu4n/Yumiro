@@ -252,7 +252,8 @@ struct ContentView: View {
                             if model.blurTint, !comparing, let sel = model.blurOverlay {
                                 Image(uiImage: sel).resizable().scaledToFit().allowsHitTesting(false)
                             }
-                            if model.tool == .face || model.tool == .reshape || ([.smooth, .retouch, .makeup].contains(model.tool) && model.faceCount > 1), model.display != nil {
+                            // Smooth shows the lines even for one face, so it's clear which skin it works on (the user, 2026-12-17).
+                            if [.face, .reshape, .smooth].contains(model.tool) || ([.retouch, .makeup].contains(model.tool) && model.faceCount > 1), model.display != nil {
                                 FaceGuides(model: model, zoom: zoom)
                                     .opacity(sliding || touching || comparing || model.busy != nil ? 0.3 : 1)  // dim, don't hide, while adjusting
                                     .animation(.easeInOut(duration: sliding || touching ? 0.15 : 0.35), value: sliding || touching || comparing)
@@ -864,9 +865,9 @@ struct ContentView: View {
         let binding = Binding(get: { model[keyPath: f.value] }, set: { model[keyPath: f.value] = $0 })
         let room = f == .taller ? BodyAnalyzer.tallerRoom(bodies: model.bodies ?? [], height: Int(model.previewSize.height)) : 1
 
-        return VStack(alignment: .leading, spacing: 0) {
+        return FolderPanel {
             FaceNavigationRail {
-                HStack(spacing: Space.xs) {
+                HStack(spacing: FolderLayout.itemGap) {
                     ForEach(BodyOption.allCases) { o in
                         FaceNavigationButton(title: o.rawValue, icon: "body." + o.rawValue.lowercased(), selected: o == bodyOption, edited: abs(model[keyPath: o.value]) > 0.001, category: true) {
                             bodyOption = o
@@ -875,18 +876,14 @@ struct ContentView: View {
                 }
             }
             .sensoryFeedback(.selection, trigger: bodyOption)
-
+        } controls: {
             VStack(alignment: .leading, spacing: Space.xs) {
                 HStack(spacing: Space.s) {
                     ValueSlider(value: binding, range: f.range, reset: 0, editing: { editing in
                         sliding = editing
                         model.sliderEditing(editing)
                     }, showsValue: false)
-                    .overlay(alignment: oneWay ? .bottomLeading : .bottom) {
-                        Capsule().fill(unavailable ? Color(.tertiaryLabel) : Color.secondary)
-                            .frame(width: 1.5, height: 9).padding(.bottom, 1)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
+                    .zeroMark(oneWay: oneWay, unavailable: unavailable)
                     .disabled(unavailable)
                     .accessibilityLabel("Body, \(f.rawValue)")
                     .accessibilityValue(valueLabel + (edited ? "" : ", neutral"))
@@ -916,10 +913,10 @@ struct ContentView: View {
         let area = shown.wrappedValue
         let sub = area == .hair ? model.hairShade.rawValue
             : area == .eyeliner ? model.linerStyle.name : retouchSubtabs[area] ?? area.subtabs[0]
-        return VStack(alignment: .leading, spacing: 0) {
+        return FolderPanel {
             ScrollViewReader { proxy in
                 FaceNavigationRail {
-                    HStack(spacing: Space.xs) {
+                    HStack(spacing: FolderLayout.itemGap) {
                         ForEach(areas) { a in
                             FaceNavigationButton(title: a.rawValue, icon: a.icon, selected: a == area, edited: retouchChanged(a), category: true) {
                                 withMovement { shown.wrappedValue = a }
@@ -932,9 +929,10 @@ struct ContentView: View {
                 .onChange(of: area) { _, a in withMovement { proxy.scrollTo(a, anchor: .center) } }
             }
             .sensoryFeedback(.selection, trigger: area)
+        } options: {
             ScrollViewReader { proxy in
                 FaceNavigationRail {
-                    HStack(spacing: Space.xs) {
+                    HStack(spacing: FolderLayout.itemGap) {
                         ForEach(area.subtabs, id: \.self) { option in
                             FaceNavigationButton(title: option, selected: option == sub, edited: retouchChanged(area, option), category: false) {
                                 retouchSubtabs[area] = option
@@ -950,6 +948,7 @@ struct ContentView: View {
                 .id(area)
             }
             .sensoryFeedback(.selection, trigger: sub)
+        } controls: {
             if let f = area.feature(sub) {
                 focusedRetouchControls(f, category: area)
             }
@@ -978,11 +977,7 @@ struct ContentView: View {
                     sliding = editing
                     model.sliderEditing(editing)
                 }, showsValue: false)
-                .overlay(alignment: .bottomLeading) {
-                    Capsule().fill(unavailable ? Color(.tertiaryLabel) : Color.secondary)
-                        .frame(width: 1.5, height: 9).padding(.bottom, 1)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
+                .zeroMark(oneWay: true, unavailable: unavailable)
                 .disabled(unavailable)
                 .accessibilityLabel("\(category.rawValue), \(f.title)")
                 .accessibilityValue(valueLabel + (edited ? "" : ", neutral"))

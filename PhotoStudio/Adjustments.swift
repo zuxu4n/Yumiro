@@ -872,6 +872,29 @@ struct ValueSlider: View {
     }
 }
 
+extension ValueSlider {
+    /// How far the system slider's thumb centre is from the slider's leading edge at its lowest value.
+    @MainActor static let thumbCentreAtStart: CGFloat = {
+        let s = UISlider(frame: CGRect(x: 0, y: 0, width: 200, height: 44))
+        return s.thumbRect(forBounds: s.bounds, trackRect: s.trackRect(forBounds: s.bounds), value: s.minimumValue).midX
+    }()
+}
+
+extension View {
+    /// The short line under a slider where its value is zero: in the middle for two-way sliders, at the start for one-way
+    /// ones. Either way it's under the thumb's centre when the slider is at zero (the user, 2026-12-17: at the start it
+    /// was under the thumb's left edge, which looked off).
+    func zeroMark(oneWay: Bool, unavailable: Bool) -> some View {
+        overlay(alignment: oneWay ? .bottomLeading : .bottom) {
+            Capsule().fill(unavailable ? Color(.tertiaryLabel) : Color.secondary)
+                .frame(width: 1.5, height: 9)
+                .offset(x: oneWay ? ValueSlider.thumbCentreAtStart - 0.75 : 0)
+                .padding(.bottom, 1)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
 /// The Crop tool's frame on the picture: everything outside it dimmed, a thirds grid, and corner marks.
 /// `frame` is the crop as a fraction of the picture (top-left origin); the view fills the picture's fitted box.
 struct CropFrameOverlay: View {

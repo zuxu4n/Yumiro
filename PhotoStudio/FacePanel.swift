@@ -19,9 +19,11 @@ struct FacePanel<PositionRow: View>: View {
     private var subtab: String { subtabs[area] ?? options(area)[0] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        FolderPanel {
             areaRail
+        } options: {
             optionRail
+        } controls: {
             if let f = area.feature(subtab) {
                 VStack(alignment: .leading, spacing: Space.xs) {
                     if f == .position { positionRow() } else { slider(f) }
@@ -35,7 +37,7 @@ struct FacePanel<PositionRow: View>: View {
     private var areaRail: some View {
         ScrollViewReader { proxy in
             FaceNavigationRail {
-                HStack(spacing: Space.xs) {
+                HStack(spacing: FolderLayout.itemGap) {
                     ForEach(FaceArea.allCases) { a in
                         FaceNavigationButton(title: a.rawValue, icon: a.icon, selected: a == area,
                                              edited: options(a).contains { a.feature($0).map(edited) ?? false }, category: true) {
@@ -55,7 +57,7 @@ struct FacePanel<PositionRow: View>: View {
     private var optionRail: some View {
         ScrollViewReader { proxy in
             FaceNavigationRail {
-                HStack(spacing: Space.xs) {
+                HStack(spacing: FolderLayout.itemGap) {
                     ForEach(options(area), id: \.self) { sub in
                         FaceNavigationButton(title: sub, selected: sub == subtab,
                                              edited: area.feature(sub).map(edited) ?? false, category: false) {
@@ -103,6 +105,7 @@ extension FacePanel where PositionRow == EmptyView {
 enum FaceControlLayout {
     static let rowHeight: CGFloat = 44
     static let tileHeight: CGFloat = 46
+    static let pillHeight: CGFloat = 32
     static let valueWidth: CGFloat = 44
     static let valueHeight: CGFloat = 32
     static let valueRadius: CGFloat = 10
@@ -127,11 +130,7 @@ struct FocusedSlider: View {
         let label = oneWay ? String(Int((value * 100).rounded())) : ValueSlider.label(value)
         HStack(spacing: Space.s) {
             ValueSlider(value: $value, range: range, reset: 0, editing: editing, showsValue: false)
-                .overlay(alignment: oneWay ? .bottomLeading : .bottom) {
-                    Capsule().fill(unavailable ? Color(.tertiaryLabel) : Color.secondary)
-                        .frame(width: 1.5, height: 9).padding(.bottom, 1)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
+                .zeroMark(oneWay: oneWay, unavailable: unavailable)
                 .disabled(unavailable)
                 .accessibilityLabel(name)
                 .accessibilityValue(label + (edited ? "" : ", neutral"))
@@ -163,6 +162,7 @@ struct AdjustmentValueBadge: View {
     let edited: Bool
     let unavailable: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.inFolder) private var inFolder
 
     var body: some View {
         Text(label)
@@ -173,7 +173,7 @@ struct AdjustmentValueBadge: View {
             .fixedSize()
             .background {
                 RoundedRectangle(cornerRadius: FaceControlLayout.valueRadius, style: .continuous)
-                    .fill(edited && !unavailable ? Color.brandSoft : Color(.secondarySystemBackground))
+                    .fill(edited && !unavailable ? Color.brandSoft : inFolder ? Color.folderPick : Color(.secondarySystemBackground))
             }
             .accessibilityHidden(true)
     }
@@ -199,6 +199,7 @@ struct AdjustmentResetControl: View {
 /// The editors' icon buttons: 44-point targets with system light and dark colours.
 struct PhotoEditorTopBarButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.inFolder) private var inFolder   // light on a folder's tint, like its picked option
     var primary = false
     var neutral = false
 
@@ -220,10 +221,152 @@ struct PhotoEditorTopBarButtonStyle: ButtonStyle {
             .frame(minWidth: primary ? 76 : 44, minHeight: 44)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(primary ? Color.brand.opacity(isEnabled ? 1 : 0.35) : Color(.secondarySystemBackground))
+                    .fill(primary ? Color.brand.opacity(isEnabled ? 1 : 0.35) : inFolder ? Color.folderPick : Color(.secondarySystemBackground))
             }
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+
+// MARK: Folder
+
+/// A panel of categories over their options and slider, where the picked category's backing runs down behind
+/// everything under it, like a folder's tab (the user, 2026-12-17): the tab says which category the options and slider
+/// below belong to. The tab follows the picked tile, also as the rail scrolls, and slides to a new pick.
+///
+/// Its spacing is fixed (the user, 2026-12-17): every tab is the same width in every tool (`FolderLayout.tabWidth`),
+/// and inside, every highlight (option pill, value box, reset) sits one `FolderLayout.gap` from the folder's edge and
+/// from the row above it.
+struct FolderPanel<Tabs: View, Options: View, Controls: View>: View {
+    @ViewBuilder var tabs: () -> Tabs
+    @ViewBuilder var options: () -> Options
+    @ViewBuilder var controls: () -> Controls
+    @State private var tab: FolderTab?
+
+    var body: some View {
+        // A row of options is 44 pt tall for touch, its pills 32, so their highlights sit this far inside the row.
+        let pillInset = (FaceControlLayout.rowHeight - FaceControlLayout.pillHeight) / 2
+        let hasOptions = Options.self != EmptyView.self
+        VStack(alignment: .leading, spacing: 0) {
+            tabs().environment(\.folderTabs, true)
+            VStack(alignment: .leading, spacing: FolderLayout.gap - pillInset) {
+                options()
+                controls()
+            }
+            .padding(.top, hasOptions ? FolderLayout.gap - pillInset : FolderLayout.gap)
+            .padding([.horizontal, .bottom], FolderLayout.gap)
+            .clipShape(.rect(cornerRadius: FolderLayout.outerRadius, style: .circular))   // rail fades stay inside the corners
+            .environment(\.inFolder, true)
+        }
+        .coordinateSpace(.named(FolderTab.space))
+        .onPreferenceChange(FolderTabKey.self) { new in
+            if let old = tab, let new, old.id != new.id {
+                withAnimation(Motion.movement(.snappy(duration: 0.28))) { tab = new }
+            } else {
+                tab = new
+            }
+        }
+        .background {
+            if let tab { FolderShape(tab: tab.rect).fill(Color.brandSoft) }
+        }
+    }
+}
+
+extension FolderPanel where Options == EmptyView {
+    /// A folder with only a slider under its tabs.
+    init(@ViewBuilder tabs: @escaping () -> Tabs, @ViewBuilder controls: @escaping () -> Controls) {
+        self.init(tabs: tabs, options: { EmptyView() }, controls: controls)
+    }
+}
+
+enum FolderLayout {
+    /// From the folder's edge to the highlights inside it, and between its rows.
+    static let gap = Space.s
+    /// Between tabs, and between options.
+    static let itemGap = Space.xs
+    /// Tabs are one width everywhere: the Face tool's six fill the row, and tools with fewer leave the rest empty.
+    static let tabsPerRow: CGFloat = 6
+    static func tabWidth(rail: CGFloat) -> CGFloat { (rail - (tabsPerRow - 1) * itemGap) / tabsPerRow }
+    /// The tab's top corners and the pills'; the folder's own corners are one gap rounder, so they run alongside.
+    static let innerRadius: CGFloat = 14
+    static var outerRadius: CGFloat { innerRadius + gap }
+}
+
+/// Where the picked category tile is, in its folder.
+struct FolderTab: Equatable {
+    static let space = "folder"
+    var id: String
+    var rect: CGRect
+}
+
+struct FolderTabKey: PreferenceKey {
+    static let defaultValue: FolderTab? = nil
+    static func reduce(value: inout FolderTab?, nextValue: () -> FolderTab?) { value = value ?? nextValue() }
+}
+
+extension EnvironmentValues {
+    @Entry var folderTabs = false   // a rail of categories whose pick is a folder's tab
+    @Entry var inFolder = false     // controls on a folder's tint
+    @Entry var tabWidth: CGFloat? = nil   // a folder's tab width, once its rail is measured
+}
+
+extension Color {
+    /// The picked option on a folder's tint: lighter than the tint, like a segmented control's.
+    static let folderPick = Color(UIColor { t in
+        t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : .white
+    })
+    /// `brandSoft` over the panel's background, solid, for fades that end on a folder.
+    static let folderSolid = Color(UIColor { t in
+        let a: CGFloat = t.userInterfaceStyle == .dark ? 0.2 : 0.3, base: CGFloat = t.userInterfaceStyle == .dark ? 0 : 1
+        return UIColor(red: base * (1 - a) + a * 0xAD / 255, green: base * (1 - a) + a * 0xBF / 255,
+                       blue: base * (1 - a) + a * 0xFC / 255, alpha: 1)
+    })
+}
+
+/// The tab (the picked tile, rounded on top) and the body under it (rounded at its corners) as one outline. Where they
+/// meet, the corners curve the other way, and a tab at the panel's edge runs straight down it.
+struct FolderShape: Shape {
+    var tab: CGRect
+    var radius = FolderLayout.innerRadius        // the tab's top and where it meets the body
+    var bodyRadius = FolderLayout.outerRadius    // the body's own corners
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(AnimatablePair(tab.minX, tab.maxX), AnimatablePair(tab.minY, tab.maxY)) }
+        set {
+            tab = CGRect(x: newValue.first.first, y: newValue.second.first,
+                         width: newValue.first.second - newValue.first.first, height: newValue.second.second - newValue.second.first)
+        }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let r = radius, br = bodyRadius
+        let x0 = max(rect.minX, tab.minX), x1 = min(rect.maxX, tab.maxX)
+        let top = tab.minY, joint = tab.maxY, bottom = rect.maxY
+        var p = Path()
+        guard x1 - x0 > 2 * r, joint - top > 2 * r, bottom - joint > 2 * br else {   // no tab to show: the body alone
+            p.addRoundedRect(in: CGRect(x: rect.minX, y: min(joint, bottom), width: rect.width, height: max(0, bottom - joint)),
+                             cornerSize: CGSize(width: br, height: br), style: .continuous)
+            return p
+        }
+        // Corners in order, each with its radius. Beside the tab, the inward curve and the body's corner share the room.
+        var corners: [(CGPoint, CGFloat)] = [(CGPoint(x: x0, y: top), r), (CGPoint(x: x1, y: top), r)]
+        let right = rect.maxX - x1, left = x0 - rect.minX
+        if right >= 1 {
+            let f = min(r * 0.7, right / 2)
+            corners += [(CGPoint(x: x1, y: joint), f), (CGPoint(x: rect.maxX, y: joint), min(br, right - f))]
+        }
+        corners += [(CGPoint(x: rect.maxX, y: bottom), br), (CGPoint(x: rect.minX, y: bottom), br)]
+        if left >= 1 {
+            let f = min(r * 0.7, left / 2)
+            corners += [(CGPoint(x: rect.minX, y: joint), min(br, left - f)), (CGPoint(x: x0, y: joint), f)]
+        }
+        p.move(to: CGPoint(x: (x0 + x1) / 2, y: top))
+        for i in 1...corners.count {
+            let (corner, cr) = corners[i % corners.count], next = corners[(i + 1) % corners.count].0
+            p.addArc(tangent1End: corner, tangent2End: next, radius: cr)
+        }
+        p.closeSubpath()
+        return p
     }
 }
 
@@ -248,7 +391,15 @@ struct FaceNavigationButton: View {
     let category: Bool
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.folderTabs) private var folderTabs
+    @Environment(\.inFolder) private var inFolder
+    @Environment(\.tabWidth) private var tabWidth
     @ScaledMetric(relativeTo: .caption2) private var iconSize: CGFloat = 24
+
+    /// A folder's tabs are all one width; with the largest text sizes they grow to fit instead, and the rail scrolls.
+    private var fixedWidth: CGFloat? {
+        folderTabs && !dynamicTypeSize.isAccessibilitySize ? tabWidth ?? 56 : nil
+    }
 
     var body: some View {
         Button(action: action) {
@@ -265,15 +416,27 @@ struct FaceNavigationButton: View {
             StudioIcon(icon, size: iconSize, selected: selected)
             Text(title)
                 .font(.caption2.weight(selected ? .semibold : .regular))
-                .lineLimit(1).fixedSize()
+                .lineLimit(1).minimumScaleFactor(fixedWidth == nil ? 1 : 0.8)
+                .fixedSize(horizontal: fixedWidth == nil, vertical: true)
         }
         .foregroundStyle(selected ? Color.accentText : Color.textSecondary)
         .padding(.horizontal, Space.xs)
-        .padding(.bottom, 3)
-        .frame(minWidth: 56, maxWidth: .infinity, minHeight: FaceControlLayout.tileHeight)
+        // As a folder's tab, the same gap above the icon and below the name as everywhere inside the folder (the user,
+        // 2026-12-17: the top was too tight).
+        .padding(.top, folderTabs ? FolderLayout.gap : 0)
+        .padding(.bottom, folderTabs ? FolderLayout.gap : 3)
+        .frame(width: fixedWidth)
+        .frame(minWidth: fixedWidth == nil ? 56 : nil, maxWidth: fixedWidth == nil ? .infinity : nil, minHeight: FaceControlLayout.tileHeight)
         .background {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(selected ? Color.brandSoft : .clear)
+            if selected && folderTabs {
+                // The folder draws this tile's backing as its tab; it needs to know where the tile is.
+                GeometryReader { g in
+                    Color.clear.preference(key: FolderTabKey.self, value: FolderTab(id: title, rect: g.frame(in: .named(FolderTab.space))))
+                }
+            } else {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(selected ? Color.brandSoft : .clear)
+            }
         }
         .overlay(alignment: .bottom) {
             if edited { EditedLine().padding(.bottom, 2) }
@@ -289,12 +452,12 @@ struct FaceNavigationButton: View {
         }
         .foregroundStyle(selected ? Color.accentText : Color.textSecondary)
         .padding(.horizontal, Space.m)
-        .frame(minWidth: category ? 54 : 58)
+        .frame(minWidth: inFolder ? nil : category ? 54 : 58)   // in a folder: the word plus the same padding, so gaps match
         .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
-        .frame(minHeight: 32)
+        .frame(minHeight: FaceControlLayout.pillHeight)
         .background {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(selected ? Color.brandSoft : .clear)
+                .fill(selected ? (inFolder ? Color.folderPick : Color.brandSoft) : .clear)
         }
         .overlay(alignment: .bottom) {
             if edited { EditedLine().padding(.bottom, 3) }
@@ -321,12 +484,17 @@ struct FaceNavigationRail<Content: View>: View {
 
     @State private var edges = Edges()
     @State private var width: CGFloat = 0
+    @Environment(\.inFolder) private var inFolder
+    @Environment(\.folderTabs) private var folderTabs
     private let content: Content
 
     init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) { content.frame(minWidth: width, alignment: .leading) }
+        ScrollView(.horizontal, showsIndicators: false) {
+            content.frame(minWidth: width, alignment: .leading)
+                .environment(\.tabWidth, folderTabs && width > 0 ? FolderLayout.tabWidth(rail: width) : nil)
+        }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onScrollGeometryChange(for: Edges.self) { geometry in
                 Edges(leading: geometry.visibleRect.minX > 1,
@@ -342,7 +510,7 @@ struct FaceNavigationRail<Content: View>: View {
     }
 
     private func fade(from start: UnitPoint, to end: UnitPoint) -> some View {
-        LinearGradient(colors: [Color(.systemBackground), .clear], startPoint: start, endPoint: end)
+        LinearGradient(colors: [inFolder ? Color.folderSolid : Color(.systemBackground), .clear], startPoint: start, endPoint: end)
             .frame(width: Space.l)
             .allowsHitTesting(false)
             .accessibilityHidden(true)

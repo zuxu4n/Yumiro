@@ -364,12 +364,12 @@ struct VideoEditView: View {
 
     /// Smooth and the Retouch effects that hold steady on video: one rail and the Face tool's slider row, like Body.
     private var retouchPanel: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        FolderPanel {
             ScrollViewReader { proxy in
                 FaceNavigationRail {
-                    HStack(spacing: Space.xs) {
+                    HStack(spacing: FolderLayout.itemGap) {
                         ForEach(VideoRetouch.allCases) { r in
-                            FaceNavigationButton(title: r.rawValue, icon: r.icon, selected: r == retouch, edited: retouchValue(r).wrappedValue > 0.001, category: true) {
+                            FaceNavigationButton(title: r.tab, icon: r.icon, selected: r == retouch, edited: retouchValue(r).wrappedValue > 0.001, category: true) {
                                 retouch = r
                             }
                             .id(r)
@@ -380,6 +380,7 @@ struct VideoEditView: View {
                 .onChange(of: retouch) { _, r in withMovement { proxy.scrollTo(r, anchor: .center) } }
             }
             .sensoryFeedback(.selection, trigger: retouch)
+        } controls: {
             FocusedSlider(name: retouch.rawValue, resetLabel: "Reset \(retouch.rawValue)", hint: (whichFace.map { $0 + ". " } ?? "") + "Left: Original. Right: \(retouch.full).",
                           value: retouchValue(retouch),
                           range: 0...1, editing: { sliding = $0 })
@@ -523,6 +524,16 @@ private enum VideoRetouch: String, CaseIterable, Identifiable {
         case .teeth: return \.retouch.teeth
         case .eyes: return \.retouch.eyes
         case .tone: return \.retouch.tone
+        }
+    }
+
+    /// Its name on its tab, which is one fixed width: the photo editor's Retouch tab names (the slider keeps the full name).
+    var tab: String {
+        switch self {
+        case .smooth: return "Smooth"
+        case .teeth: return "Teeth"
+        case .eyes: return "Eyes"
+        case .tone: return "Even tone"
         }
     }
 
