@@ -16,11 +16,22 @@ extension Color {
             ? .secondaryLabel : UIColor(red: 0x69 / 255, green: 0x69 / 255, blue: 0x71 / 255, alpha: 1)
     })
 
-    /// Accent-coloured text (selected labels, edited values). The system blue is 3.5:1 on white and less on its 12%
-    /// tint, so light mode uses the approved mockups' #0064CC (about 5.9:1); dark mode keeps the system blue.
-    static let accentText = Color(UIColor { t in
-        t.userInterfaceStyle == .dark ? .systemBlue : UIColor(red: 0, green: 0x64 / 255, blue: 0xCC / 255, alpha: 1)
+    /// The app icon's periwinkle, #ADBFFC, the same in light and dark: filled buttons, the filled part of a slider and
+    /// the tick on a picked swatch. What sits on it is `onBrand`; white would be 1.8:1.
+    static let brand = Color(red: 0xAD / 255, green: 0xBF / 255, blue: 0xFC / 255)
+
+    /// The near-black of the icon's Y, about 10:1 on `brand`.
+    static let onBrand = Color(red: 0x11 / 255, green: 0x11 / 255, blue: 0x0F / 255)
+
+    /// The soft backing of whatever is picked or edited: the icon's colour let through.
+    static let brandSoft = Color(UIColor { t in
+        UIColor(red: 0xAD / 255, green: 0xBF / 255, blue: 0xFC / 255, alpha: t.userInterfaceStyle == .dark ? 0.2 : 0.3)
     })
+
+    /// Accent-coloured text (selected labels, edited values), and the AccentColor asset the system's controls use. The
+    /// icon's colour is 1.8:1 on white, so light mode has a deeper shade of the same hue, #4F61B3 (5.7:1 on
+    /// white, 4.8:1 on `brandSoft`); dark mode has the icon's colour itself.
+    static let accentText = Color.accentColor
 }
 
 /// Movement (scrolling a rail to its pick, zooming back to fit, panels sliding) is left out when Reduce Motion is on;
@@ -39,6 +50,22 @@ enum Space {
 
 // MARK: Buttons
 
+/// The system's filled button in the icon's colours.
+private struct BrandButton: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(.borderedProminent)
+            .tint(Color.brand)
+            .foregroundStyle(isEnabled ? Color.onBrand : Color(.tertiaryLabel))
+    }
+}
+
+extension View {
+    func brandButton() -> some View { modifier(BrandButton()) }
+}
+
 /// An icon button with a 44 point target. `onPhoto` puts it on a small round backing so it reads over a picture.
 struct StudioIconButton: View {
     let icon: String
@@ -48,12 +75,16 @@ struct StudioIconButton: View {
 
     var body: some View {
         if onPhoto {
-            Button(action: action) { Image(systemName: icon).frame(width: 28, height: 28) }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel(label)
+            Button(action: action) {
+                StudioIcon(icon, size: 22).foregroundStyle(Color.primary)
+                    .frame(width: 44, height: 44)
+                    .background(.regularMaterial, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
         } else {
-            Button(action: action) { Image(systemName: icon).frame(width: 44, height: 44) }
+            Button(action: action) { StudioIcon(icon, size: 22).frame(width: 44, height: 44) }
                 .accessibilityLabel(label)
         }
     }
@@ -83,6 +114,84 @@ extension ModeTabs where Value: RawRepresentable, Value.RawValue == String {
     }
 }
 
+/// An icon by what it stands for: Apple's symbol where there is one, else a drawing made to sit beside them
+/// (tools/icons/icons.py). The ones the Adjust tool shows are all drawn, most over a soft tint, which is deeper on the one
+/// that's picked.
+struct StudioIcon: View {
+    static let apple: [String: String] = [
+        "enhance": "wand.and.rays", "adjust": "slider.horizontal.3", "smooth": "drop", "retouch": "bandage",
+        "body": "figure.arms.open", "warp": "hand.draw", "remove": "eraser",
+        "background": "person.crop.rectangle",
+        "part.eyes": "eye", "part.mouth": "mouth", "part.eyebrows": "eyebrow", "part.brighten": "eye",
+        "close": "xmark", "undo": "arrow.uturn.backward", "redo": "arrow.uturn.forward", "save": "square.and.arrow.down",
+        "compare": "square.split.2x1", "fit": "arrow.down.right.and.arrow.up.left", "done.small": "checkmark",
+        "done.round": "checkmark.circle.fill", "none": "nosign", "info": "info.circle", "lock": "lock", "heart": "heart",
+        "photo": "photo", "video": "play.rectangle", "camera": "camera", "switch": "arrow.triangle.2.circlepath",
+        "play": "play.fill", "pause": "pause.fill",
+    ]
+
+    /// The icons with a tint: ADJUST in icons.py.
+    static let tinted: Set = ["crop", "rotate", "auto", "filters", "brightness", "contrast", "saturation", "warmth",
+                              "turn.left", "turn.right", "flip.across", "flip.updown", "crop.free"]
+
+    let name: String
+    var size: CGFloat
+    var selected: Bool
+
+    init(_ name: String, size: CGFloat = 24, selected: Bool = false) {
+        self.name = name
+        self.size = size
+        self.selected = selected
+    }
+
+    var body: some View {
+        ZStack {
+            if let symbol = Self.apple[name] {
+                Image(systemName: symbol)
+                    .font(.system(size: size * symbolScale, weight: name == "done.small" ? .bold : .regular))
+                    .symbolRenderingMode(.monochrome)
+                    .accessibilityHidden(true)   // a symbol brings its own words; what's around it says what it does
+            } else {
+                if Self.tinted.contains(name) { Image(decorative: "icon.\(name).tint").resizable().opacity(selected ? 0.36 : 0.18) }
+                Image(decorative: "icon.\(name).line").resizable()
+            }
+        }
+        .frame(width: size, height: size)
+        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - size * 0.2 }   // sits beside words as a symbol does
+    }
+
+    /// The font size that makes a symbol as big as a drawing. The eye is much wider than the rest.
+    private var symbolScale: CGFloat {
+        switch name {
+        case "done.small": 1
+        case "part.eyes", "part.brighten": 0.73
+        default: 0.8
+        }
+    }
+
+    /// Only the line, for a `Label` the system draws itself (the large view of a held button).
+    static func line(_ name: String) -> Image {
+        if let symbol = apple[name] { Image(systemName: symbol) } else { Image(decorative: "icon.\(name).line") }
+    }
+}
+
+/// Words with an icon, which grows with the text.
+struct StudioLabel: View {
+    let title: String
+    let icon: String
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 20
+
+    init(_ title: String, icon: String) {
+        self.title = title
+        self.icon = icon
+    }
+
+    var body: some View { Label { Text(title) } icon: { StudioIcon(icon, size: size) } }
+
+    /// The large view of a held button, which the system draws itself.
+    static func held(_ title: String, icon: String) -> some View { Label { Text(title) } icon: { StudioIcon.line(icon) } }
+}
+
 /// A small choice button (the Face subtabs, the camera's effects). The picked one is filled; `dot` marks a change.
 struct Chip: View {
     let title: String
@@ -93,7 +202,7 @@ struct Chip: View {
     var body: some View {
         Group {
             if on {
-                Button(action: action) { label }.buttonStyle(.borderedProminent)
+                Button(action: action) { label }.brandButton()
             } else {
                 Button(action: action) { label }.buttonStyle(.bordered)
             }
@@ -118,7 +227,7 @@ struct PanelTextButton: View {
     var body: some View {
         Group {
             if prominent {
-                Button(action: action) { label }.buttonStyle(.borderedProminent)
+                Button(action: action) { label }.brandButton()
             } else {
                 Button(action: action) { label }.buttonStyle(.bordered)
             }
@@ -127,7 +236,7 @@ struct PanelTextButton: View {
     }
 
     @ViewBuilder private var label: some View {
-        if let icon { Label(title, systemImage: icon) } else { Text(title) }
+        if let icon { StudioLabel(title, icon: icon) } else { Text(title) }
     }
 }
 
@@ -138,7 +247,7 @@ struct ResetButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "arrow.counterclockwise").frame(width: 36, height: 32)
+            StudioIcon("reset", size: 20).frame(width: 36, height: 32)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(label)
@@ -168,7 +277,7 @@ struct Toast: View {
 
     var body: some View {
         Group {
-            if let icon { Label(text, systemImage: icon) } else { Text(text) }
+            if let icon { StudioLabel(text, icon: icon) } else { Text(text) }
         }
         .font(.subheadline)
         .lineLimit(2)
@@ -199,12 +308,9 @@ private struct ToastModifier: ViewModifier {
                     Toast(text: shown, icon: icon(shown)).padding(.top, 12).allowsHitTesting(false)
                 }
             }
-            .onChange(of: id) { _, _ in
-                guard let message, !message.isEmpty else { return }
+            .task(id: id) {   // also as the view appears, for a message from opening the photo
+                guard let message, !message.isEmpty else { shown = nil; return }
                 withAnimation { shown = message }
-            }
-            .task(id: id) {
-                guard shown != nil else { return }
                 try? await Task.sleep(for: .seconds(2.6))
                 withAnimation { shown = nil }
             }

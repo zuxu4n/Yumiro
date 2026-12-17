@@ -31,6 +31,7 @@ enum ObjectRemoval {
     /// Fills everything under `mask` (one byte per pixel of `img`, > 127 = remove), in place.
     static func remove(_ img: inout RGBAImage, mask: [UInt8]) throws -> Report {
         var report = Report()
+        guard mask.count == img.width * img.height else { return report }   // made for another size of the photo
         for box in areas(mask, width: img.width, height: img.height) {
             var part = [UInt8](repeating: 0, count: mask.count)
             let w = img.width
@@ -117,21 +118,24 @@ enum ObjectRemoval {
         let cw = x1 - x0, ch = y1 - y0
         let (model, n) = large != nil && max(cw, ch) > HealEngine.shared.size
             ? (large!, HealEngine.shared.largeSize) : (try HealEngine.shared.loadIfNeeded(), HealEngine.shared.size)
-        let k = min(1.0, Double(n) / Double(max(cw, ch)))
-
         let rect = CGRect(x: x0, y: y0, width: cw, height: ch)
         let crop = img.crop(rect)
         var hole = [UInt8](repeating: 0, count: cw * ch)
         for y in 0..<ch {
             for x in 0..<cw { hole[y * cw + x] = mask[(y0 + y) * w + x0 + x] > 127 ? 255 : 0 }
         }
+        let border = HealEngine.Border(hole: hole, width: cw, height: ch, n: n)
+        let inner = border.inner(n)
+        let k = min(1.0, Double(inner.width) / Double(cw), Double(inner.height) / Double(ch))
         // The model's view: any pixel the hole touches counts as hole, grown so the person's colours blended into
         // the edge pixels by the resize aren't kept as "background" (they'd come back as a dark ghost).
-        let small = crop.scaled(toWidth: n, height: n)
-        var smallHole = MaskOps.resize(hole, w: cw, h: ch, to: n, n)
+        var small = crop.scaled(toWidth: inner.width, height: inner.height)
+        var smallHole = MaskOps.resize(hole, w: cw, h: ch, to: inner.width, inner.height)
         for i in smallHole.indices { smallHole[i] = smallHole[i] > 8 ? 255 : 0 }
-        smallHole = MaskOps.dilate(smallHole, w: n, h: n, r: 3)
-        let out = try HealEngine.shared.run(model, image: small, mask: smallHole, n: n)
+        smallHole = MaskOps.dilate(smallHole, w: inner.width, h: inner.height, r: 3)
+        if !border.isNone { (small, smallHole) = HealEngine.mirrored(small, hole: smallHole, border) }
+        var out = try HealEngine.shared.run(model, image: small, mask: smallHole, n: n)
+        if !border.isNone { out = out.crop(CGRect(x: border.left, y: border.top, width: inner.width, height: inner.height)) }
         let fill = out.scaled(toWidth: cw, height: ch)
         // Paste area: the hole grown a little and feathered, never wider than the area the model filled.
         let soft = max(2, Int((1.0 / k).rounded()))
@@ -165,8 +169,10 @@ enum ObjectRemoval {
     // MARK: Selection helpers (preview resolution)
 
     /// A selection made on the preview, at the working photo's size: scaled up smoothly, cut at half, then grown by
-    /// a pixel per step of scale so the resize never leaves a sliver of the edge behind.
+    /// a pixel per step of scale so the resize never leaves a sliver of the edge behind. Nothing is selected if `sel`
+    /// isn't `pw` x `ph` (the photo changed size since it was made).
     static func fullSize(_ sel: [UInt8], width pw: Int, height ph: Int, to w: Int, _ h: Int) -> [UInt8] {
+        guard pw > 0, ph > 0, sel.count == pw * ph else { return [UInt8](repeating: 0, count: w * h) }
         var m = MaskOps.resize(sel, w: pw, h: ph, to: w, h)
         for i in m.indices { m[i] = m[i] > 127 ? 255 : 0 }
         return MaskOps.dilate(m, w: w, h: h, r: max(1, Int((Double(w) / Double(pw)).rounded())))
@@ -179,24 +185,27 @@ enum ObjectRemoval {
         guard let b = MaskOps.bbox(bin, w: w, h: h) else { return bin }
         let r = max(2, Int(Double(max(b.width, b.height)) * 0.015))
         bin = MaskOps.dilate(bin, w: w, h: h, r: r)
-        for o in others where o != person {
+        for o in others where o.count == bin.count && o != person {
             for i in bin.indices where o[i] > 127 && person[i] <= 60 { bin[i] = 0 }
         }
         return bin
     }
 
     /// Shadows (and dark reflections) joined to `selection`: pixels near it that are clearly darker than the background
-    /// around them, connected to it. People (`people`, any cutouts) outside the selection are never added. If the dark
+    /// around them, connected to it. People (`people`, any cutouts, and anyone else found) outside the selection are never added. If the dark
     /// area found is bigger than the selection itself it's mostly not shadow (dark clothes, hair, a dark wall), so the
     /// threshold tightens; if it's still too big, nothing is added. Returns only the added pixels, at `img`'s size.
     static func shadows(of selection: [UInt8], in img: RGBAImage, people: [[UInt8]]) -> [UInt8] {
         let w = img.width, h = img.height, n = w * h
-        let none = [UInt8](repeating: 0, count: n)
-        guard let b = MaskOps.bbox(selection, w: w, h: h) else { return none }
+        let none = [UInt8](repeating: 0, count: selection.count)
+        guard selection.count == n, let b = MaskOps.bbox(selection, w: w, h: h) else { return none }
         let selArea = selection.reduce(0) { $0 + ($1 > 127 ? 1 : 0) }
         let luma = MaskOps.luma(img)
         var blocked = MaskOps.dilate(selection, w: w, h: h, r: 2)
-        for p in people { for i in 0..<n where p[i] > 100 && selection[i] < 128 { blocked[i] = 255 } }
+        // `people` holds at most four, so in a group everyone's cutout is asked too.
+        for p in people + [PersonCutout.everyone(in: img) ?? []] where p.count == n {
+            for i in 0..<n where p[i] > 100 && selection[i] < 128 { blocked[i] = 255 }
+        }
         // Background brightness: a wide average of the pixels that aren't the selection or people.
         let rb = max(6, Int(max(b.width, b.height)) / 5)
         var lv = [Float](repeating: 0, count: n), valid = [Float](repeating: 0, count: n)
@@ -238,6 +247,10 @@ enum ObjectRemoval {
     /// The selection drawn over the photo: a translucent fill with a bright outline (RGBA, premultiplied-free).
     static func overlay(_ sel: [UInt8], width w: Int, height h: Int) -> RGBAImage {
         var out = RGBAImage(width: w, height: h)
+        guard sel.count == w * h else {
+            out.pixels = [UInt8](repeating: 0, count: w * h * 4)   // clear: nothing selected at this size
+            return out
+        }
         let outer = MaskOps.dilate(sel, w: w, h: h, r: max(1, max(w, h) / 600))
         out.pixels.withUnsafeMutableBufferPointer { p in
             for i in 0..<(w * h) {

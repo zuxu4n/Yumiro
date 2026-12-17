@@ -5,7 +5,7 @@ import XCTest
 final class VideoLookTests: XCTestCase {
     func testExportSettingsAreIndependentOfPreviewAndComparison() {
         let preview = LookBox()
-        preview.looks.smooth = 0.65
+        preview.looks[0].smooth = 0.65
         preview.looks[1].eyes = 0.25
         preview.adjust.crop = .square
         preview.adjust.turns = 1

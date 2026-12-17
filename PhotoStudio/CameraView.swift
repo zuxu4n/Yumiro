@@ -27,7 +27,7 @@ struct CameraView: View {
                 }
             }
             if let message = camera.message {
-                Toast(text: message, icon: message == "Saved to Photos" ? "checkmark.circle.fill" : nil)
+                Toast(text: message, icon: message == "Saved to Photos" ? "done.round" : nil)
                     .frame(maxHeight: .infinity, alignment: .top)
                     .padding(.top, 64)
                     .task(id: message) {
@@ -46,7 +46,7 @@ struct CameraView: View {
 
     private var topBar: some View {
         HStack {
-            StudioIconButton(icon: "xmark", label: "Close camera", onPhoto: true) { dismiss() }
+            StudioIconButton(icon: "close", label: "Close camera", onPhoto: true) { dismiss() }
                 .disabled(camera.recording)
             Spacer()
             Group {
@@ -64,7 +64,7 @@ struct CameraView: View {
             .background(.regularMaterial, in: Capsule())
             .animation(Motion.movement, value: camera.recording)
             Spacer()
-            StudioIconButton(icon: "arrow.triangle.2.circlepath", label: "Switch camera", onPhoto: true) { camera.switchCamera() }
+            StudioIconButton(icon: "switch", label: "Switch camera", onPhoto: true) { camera.switchCamera() }
                 .disabled(camera.recording)
         }
         .padding(.horizontal, Space.s)
@@ -138,20 +138,20 @@ struct CameraAccessView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                StudioIconButton(icon: "xmark", label: "Close camera", action: close)
+                StudioIconButton(icon: "close", label: "Close camera", action: close)
                 Spacer()
             }
             .padding(.horizontal, Space.s)
             Spacer()
             ContentUnavailableView {
-                Label("Allow the camera", systemImage: "camera")
+                StudioLabel("Allow the camera", icon: "camera")
             } description: {
                 Text("Yumiro films with your look applied live. Everything stays on this iPhone.")
             } actions: {
                 Button("Open Settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                 }
-                .buttonStyle(.borderedProminent)
+                .brandButton()
             }
             Spacer()
         }

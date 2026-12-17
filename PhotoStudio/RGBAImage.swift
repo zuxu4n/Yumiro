@@ -30,7 +30,7 @@ struct RGBAImage {
         self.init(cgImage: cgImage, exactWidth: w, exactHeight: h)
     }
 
-    /// Draws `cgImage` scaled to exactly `w` x `h`.
+    /// Draws `cgImage` scaled to exactly `w` x `h`, its see-through parts on white.
     init(cgImage: CGImage, exactWidth w: Int, exactHeight h: Int) {
         width = w
         height = h
@@ -39,6 +39,10 @@ struct RGBAImage {
             let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                 space: RGBAImage.colorSpace,
                                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+            if cgImage.hasAlpha {
+                ctx.setFillColor(CGColor(colorSpace: RGBAImage.colorSpace, components: [1, 1, 1, 1])!)
+                ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            }
             ctx.interpolationQuality = .high
             ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
         }
@@ -111,9 +115,19 @@ struct RGBAImage {
     }
 }
 
+extension CGImage {
+    /// Whether parts of the picture can be see-through.
+    var hasAlpha: Bool {
+        switch alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: return false
+        default: return true
+        }
+    }
+}
+
 #if canImport(UIKit)
 extension UIImage {
-    /// Upright, 8-bit sRGB CGImage with the long side capped at `maxSide`.
+    /// Upright, 8-bit sRGB CGImage with the long side capped at `maxSide`, its see-through parts on white.
     func normalizedCGImage(maxSide: Int) -> CGImage? {
         let pxW = size.width * scale, pxH = size.height * scale
         let s = min(1.0, CGFloat(maxSide) / max(pxW, pxH))
@@ -122,7 +136,11 @@ extension UIImage {
         format.scale = 1
         format.opaque = true
         format.preferredRange = .standard
-        let img = UIGraphicsImageRenderer(size: target, format: format).image { _ in
+        let img = UIGraphicsImageRenderer(size: target, format: format).image { ctx in
+            if cgImage?.hasAlpha ?? true {
+                UIColor.white.setFill()
+                ctx.fill(CGRect(origin: .zero, size: target))
+            }
             draw(in: CGRect(origin: .zero, size: target))
         }
         return img.cgImage

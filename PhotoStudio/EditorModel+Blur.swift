@@ -99,7 +99,7 @@ extension EditorModel {
         if stroke.start.blurEdits != blurEdits { pushUndo(stroke.start) }
         updateBlurOverlay()
         rebuildEditedMatte()
-        if blur < 0.001 { info = "Move Strength to see the blur" }
+        if blur < 0.001, background == .off { info = blurPanel == .remove ? "Pick Clear, White or Black to see it" : "Move Strength to see the blur" }
     }
 
     /// Takes every fix out (one undo step).

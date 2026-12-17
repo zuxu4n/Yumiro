@@ -24,7 +24,7 @@ This Windows PC has no Xcode, model packages, or `Local.xcconfig`. The user buil
 tools/install_variant.sh a
 ```
 
-The script fetches/pulls `ui-a` and installs a separate app named **Yumiro A**, bundle ID `com.zuxu4n.photostudio.a`. Do not change signing, model assets, bundle IDs, or the install script for visual work.
+The script fetches/pulls `ui-a` and installs a separate app named **Yumiro** (Yumiro A until 2026-12-16), bundle ID `com.zuxu4n.photostudio.a`. Do not change signing, model assets, bundle IDs, or the install script for visual work.
 
 ## Implementation status
 
@@ -55,13 +55,21 @@ The 2026-10-27 source review confirmed that `ContentView` still routes Spot to `
 | Background → shared mask corrections | Compact rows; revised spacing and no footer text | None; design handoff in this change | Reviewed design only; app UI not implemented |
 | Photo Adjust → Auto | Fifth tile in the Focused slider hybrid strip, first of the light/color tiles | Adjust Auto commit | Implemented; one tap applies 70; 0...100 slider with 0 / 100 endpoints; also in the video editor since 2026-12-16 |
 | Body tool | Ninth tool, beauty group after Face; one option rail (Waist, Legs, Taller) and the Face focused slider row and footer | Body commit | Implemented; icon `figure.stand`; no new styles |
-| Photo Adjust → Looks | Sixth tile in the light/color strip; the Focused slider hybrid header, a row of look tiles styled like the crop shapes (12% accent backing, short underline), then the 0...100 slider | Looks commit | Implemented; picking a look or tapping the tile turns it on at 80; also in the video editor since 2026-12-16; the panel is about 44 pt taller with Looks open |
+| Photo Adjust → Looks | Sixth tile in the light/color strip; the Focused slider hybrid header, a row of look tiles styled like the crop shapes (12% accent backing, short underline), then the 0...100 slider | Looks commit | Implemented; picking a look or tapping the tile turns it on at 80; also in the video editor since 2026-12-16; since 2026-12-16 the slider is in the header, so the panel is no taller than for the other tools |
 | Retouch panel | Face-style stacked rails (Skin, Teeth, Eyes) and the focused one-way slider | Retouch skin commit | Implemented with the Blemishes, Wrinkles and Under eyes features; replaces the unaccepted Compact rows proposal, which could not hold six adjustments |
 | Names and groups; Makeup tool | Face in six categories, clearer option names, Makeup as a tool of its own, Filters for Looks, Even tone for Tone, Remove for Heal | Names and groups commit | Approved by the user on 2026-12-16; no new styles. Full list in Names and groups below |
 | Video scrub bar | Frame strip: play button and a 44 pt strip of the video's frames with an accent marker between the video and its controls; time and length over the video's bottom right corner | Frame strip commit | Selected by the user on 2026-12-16 over Simple bar (a slider with times), after Mobbin research ([Instagram](https://mobbin.com/screens/dc4232e7-a2e0-4b8e-adb0-1a1d7ebdc625), [Snapchat](https://mobbin.com/screens/f0c7b6d2-a6d7-44fd-82d3-99fa42236e9c), [Headspace](https://mobbin.com/screens/418cba49-c2c1-46ff-91cb-86242a022b5d)). Implemented in `VideoEditView.swift`; dragging pauses, and the video stays where the finger lifts |
 | Video Face, Retouch and Adjust panels | The photo editor's approved panels, shared rather than copied: Face's stacked rails and focused slider (no Position), Adjust's Shape rail, Action row and Focused slider hybrid (no Free crop). Retouch is one rail and the focused slider, like Body, and holds Smooth, Whiten teeth, Brighten eyes and Even tone, which were chips on the old Face tab | Video panels commit | The user asked on 2026-12-16 for the photo editor's features on video and approved starting with the Face sliders, Looks and Auto; no new styles. `FacePanel.swift` holds the shared Face controls; `AdjustPanel` lost its photo-only style switches and the old video variants |
 | Video zoom | The photo editor's approved pinch, two-finger move and fit button (Soft controls), shared in `CanvasZoom.swift`. The button sits at the bottom left, as the time is at the right | Video zoom commit | Asked for by the user on 2026-12-16; no new styles. Holding still compares even while zoomed, as video has no Compare button; the top bar's hint says “Hold to compare · Pinch to zoom” |
-| Video face selection | The photo editor's: tap a face; blue lines on the selected one, white on the others; “Face 1 of 2 · tap another face to switch” in the footer. Retouch › Smooth says “Smooths every face” there | Video faces commit | Asked for by the user on 2026-12-16; no new styles. The biggest face starts selected. If the selected person leaves the picture, the biggest face there takes over until they return |
+| Video face selection | The photo editor's: tap a face; blue lines on the selected one, white on the others; VoiceOver says which face it is (the words in the footer went on 2026-12-16) | Video faces commit | Asked for by the user on 2026-12-16; no new styles. The biggest face starts selected. If the selected person leaves the picture, the biggest face there takes over until they return |
+| Text under sliders | None, in every panel of the photo and video editors | Not committed yet | Asked for by the user on 2026-12-16. See the rule below |
+
+**No text under a slider (2026-12-16, the user).** The end words (Smaller / Larger, Original / Smoother), the −100 / 0 / +100 marks, descriptions, instructions and “Face 1 of 3 · tap another face to switch” are gone. This replaces every mention of endpoint words, helper text and footer guidance further down. What stays:
+
+- A short note when a slider can't do its job on this photo: no face, person, hair, waist or legs found, a face that couldn't be mapped, no floor below the feet, Remove background being on. `PanelFooter(note:)` and `FooterNote` show it beside Reset all.
+- VoiceOver still hears what a slider does, its two ends and which face it changes, in the slider's hint.
+- Text that isn't under a slider: Enhance's line above its button, People's tap hint, Turn's “Drag the oval around the head”, and Background › Remove's status line in Auto.
+- Spot's Reset moved up beside its value, as in Warp (`brushParameter`). Remove's and Background's tabs are pinned to the top of the panel, so they don't move when the controls under them change.
 
 The photo-editor picker, top bar, canvas controls, Smooth, Face, Warp and Spot presentation changes are in [ContentView.swift](C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-a/PhotoStudio/ContentView.swift). Crop, Rotate, and light/color styling are in [Adjustments.swift](C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-a/PhotoStudio/Adjustments.swift), with explicit photo-only opt-ins (`photoCropStyle`, `photoRotateStyle`, `photoColorStyle`) at the `AdjustPanel` call in `ContentView.swift`. Home was implemented separately in [HomeView.swift](C:/Users/Jason/OneDrive/Desktop/Code/js/yumiro-ui-a/PhotoStudio/HomeView.swift), preserving the WelcomeView and AboutView definitions. The shared video panel keeps its original presentation. These presentation changes preserve effect rendering, per-face storage, canvas gestures, camera and video-editor behavior. Retouch still uses the original three `sliderRow` calls in app code.
 
@@ -69,7 +77,7 @@ The photo-editor picker, top bar, canvas controls, Smooth, Face, Warp and Spot p
 
 ### Colors and materials
 
-Use SwiftUI semantic colors and system materials in app code, with two exceptions for text contrast (2026-11-13 interface review, see design/interface-review.md): `Color.textSecondary` and `Color.accentText` in Theme.swift. In light mode the system secondary label (#8A8A8E, 3.4:1 on white) and system blue text (3.5:1) fail the 4.5:1 small text needs, so these two tokens render the mockups' own #696971 and #0064CC in light mode and keep the system colors in dark mode (and secondary text under Increase Contrast). Every secondary or accent-colored *text* uses them; fills, tints, underlines, dots and icons keep `Color.accentColor` and `Color.secondary`. The other hex values below remain the mockups' approximate palette, not a hardcoded theme.
+Use SwiftUI semantic colors and system materials in app code, with two exceptions, both in Theme.swift. `Color.textSecondary`: in light mode the system secondary label (#8A8A8E, 3.4:1 on white) fails the 4.5:1 small text needs (2026-11-13 interface review, see design/interface-review.md), so it renders #696971 there and keeps the system color in dark mode and under Increase Contrast. And the app icon's colors, below, in place of the system blue. `ColorTests` checks that they stay readable. The other hex values below remain the mockups' approximate palette, not a hardcoded theme.
 
 | Role | Light mockup | Dark mockup | Application source of truth |
 |---|---|---|---|
@@ -79,22 +87,37 @@ Use SwiftUI semantic colors and system materials in app code, with two exception
 | Secondary text/helper copy | `#696971` | `#A1A1AA` | `Color.textSecondary` (#696971 in light; system secondary label in dark and with Increase Contrast) |
 | Disabled foreground | `#B6B6BE` | `#55555D` | `Color(.tertiaryLabel)` / native disabled state |
 | Separator | `#D9D9DE` | `#38383A` | `Divider` / system separator |
-| Accent | `#007AFF` | `#0A84FF` | `Color.accentColor` |
-| Soft selected backing | `#E9F3FF` | `#092B4C` | Accent at 12% opacity |
-| Accent-colored text | `#0064CC` | `#6BB5FF` | `Color.accentText` (#0064CC in light; system blue in dark) |
+| Brand: filled buttons, slider fill, the tick on a picked swatch | `#ADBFFC` | `#ADBFFC` | `Color.brand` (the app icon's background) |
+| On brand: text and icons on it | `#11110F` | `#11110F` | `Color.onBrand` (the icon's Y) |
+| Soft selected backing | `#E6ECFE` | `#232632` | `Color.brandSoft` (brand at 30% in light, 20% in dark) |
+| Accent: text, underlines, dots, thin marks, system controls | `#4F61B3` | `#ADBFFC` | `Color.accentText` / `Color.accentColor` (the AccentColor asset; `#3F50A0` with Increase Contrast in light) |
 | Canvas overlay backing | `#F8F8FA` | `#242426` | `.regularMaterial` |
 
-Save has a solid accent background and white text. Secondary controls use neutral surfaces. Selection combines blue with shape/underline; it should not depend on hue alone. Preview material fills are approximately 94% opaque with blur, but native material rendering is system-managed. No native color-contrast audit has been completed.
+The main color is the app icon's periwinkle, not blue (the user, 2026-12-16). Never put white on it (1.8:1), and never use it for text or thin marks in light mode; that's what the deeper accent is for. Filled system buttons use `.brandButton()`, not `.borderedProminent`. The face guides stay cyan: next to the white ones of unselected faces, periwinkle wouldn't show which is picked. Buttons over a picture are neutral, on material.
+
+Save has a solid brand background and near-black text. Secondary controls use neutral surfaces. Selection combines the accent with shape/underline; it should not depend on hue alone. Preview material fills are approximately 94% opaque with blur, but native material rendering is system-managed. No native color-contrast audit has been completed.
 
 ### Typography and icons
 
-Use the system font and SF Symbols in the app. Browser mockups use system-font fallbacks and Lucide approximations; those icons are not assets to import into SwiftUI.
+Use the system font, and the icon set below. Browser mockups use system-font fallbacks and Lucide approximations; those icons are not assets to import into SwiftUI.
+
+#### Icon set (2026-12-16, set A, the user's pick)
+
+The first set of own drawings looked AI-made to the user (sparkles on five tools, the same gap cut into every outline, smiley faces), so icons are Apple's SF Symbols wherever one says the thing, and the rest are drawn to pass for Apple's beside them. `StudioIcon.apple` in Theme.swift names the symbols; `tools/icons/icons.py` draws the others and writes them into `Assets.xcassets/Icons`. `StudioIcon`, `StudioLabel` and `StudioIconButton` show both by name. Never edit the catalog by hand.
+
+- Apple's: the tools Enhance (wand.and.rays), Adjust, Smooth (drop), Retouch (bandage), Body (figure.arms.open), Warp (hand.draw), Remove (eraser), Background (person.crop.rectangle); Eyes, Mouth, Eyebrows; every button (close, undo, redo, save, compare, fit, play, pause, the ticks...).
+- Drawn: Jaw (a bold jaw under a dotted crown), Waist, Legs, Taller, Teeth, Lipstick, Blush (an open compact), Eyeliner.
+- Drawn in a lighter, friendlier style (the user, 2026-12-16): Face, the tool and the part, is ^ω^ (^^ eyes close together over a cat's :3 mouth, no outline); Makeup is a lipstick in front of a pointed brush; Nose is the bridge, tip and both wings; Skin is an oval face left open at the top right for a small sparkle, with a shine on the cheek; Hair is a bob with a side fringe. Same grid and 1.6-unit lines as the others, outlines left open where a small mark sits. Skin is the only one with a sparkle.
+- Other drawings show the real thing rather than a sign for it, with closed outlines and solid parts beside the lines, the way Apple draws. No sparkles, no smileys. 24 × 24 grid, about 2 units clear at the edge, lines 1.6 units with round ends and corners. Symbols are drawn at 0.8 of the icon's size (the wide eye at 0.73), so both fill the same space.
+- What the Adjust tool shows (Crop, Rotate, Auto, Filters, the light and colour tools, the turn and flip buttons, the Free crop shape) and the reset arrow keep their first drawings, 1.5-unit lines, most with a soft tint, 18%, or 36% when selected (the user, 2026-12-16). Don't change these.
+- An icon must be clear at 24 pt in light, dark and selected.
+- Face, Jaw, Nose, Eyes, Mouth and Eyebrows, and the categories of Retouch, Makeup, Body and the video editor's Retouch, are icon tiles with a caption. The options under them (Size, Width, Lift...) stay words.
 
 | Element | Implemented typography |
 |---|---|
 | Save | `.body.weight(.semibold)` (about 17 pt at default size) |
-| Top-bar / canvas action icons | System 20 pt |
-| Focus rail icons | `.title3`, within a 24 pt icon frame |
+| Top-bar / canvas action icons | 22 pt; Compare 24 pt; Fit 20 pt |
+| Focus rail icons | 26 pt |
 | Focus rail labels | `.caption2` (about 11 pt), regular; selected semibold |
 | Smooth label and value | `.subheadline.weight(.medium)` (about 15 pt); value uses monospaced digits |
 | Helper text | `.footnote` (about 13 pt), secondary foreground |
@@ -103,13 +126,13 @@ Use the system font and SF Symbols in the app. Browser mockups use system-font f
 | Crop header | `.body.weight(.medium)` (about 17 pt) |
 | Crop Cancel / Done | `.subheadline` (about 15 pt), regular / semibold |
 | Crop ratios | `.caption2` (about 11 pt), regular; selected semibold |
-| Rotate action icons / short captions | System 20 pt / `.caption2` (about 11 pt) |
+| Rotate action icons / short captions | 22 pt / `.caption2` (about 11 pt) |
 | Straighten label / angle | `.subheadline.weight(.medium)` (about 15 pt); angle uses monospaced digits |
 | Compact Straighten label / angle; Reset all | `.footnote` (about 13 pt); compact angle uses monospaced digits |
 | Light/color header / active value / edited tile number | `.subheadline.weight(.medium)` (about 15 pt); numbers use monospaced digits |
-| Light/color neutral tile icons / captions | System 20 pt / `.caption2` (about 11 pt), regular; selected caption semibold |
+| Light/color neutral tile icons / captions | 24 pt / `.caption2` (about 11 pt), regular; selected caption semibold |
 | Light/color slider endpoint labels | `.caption2.monospacedDigit()` (about 11 pt), secondary |
-| Face category / subcategory labels | `.subheadline` (about 15 pt) / `.footnote` (about 13 pt); selected semibold |
+| Face category / subcategory labels | `.caption2` (about 11 pt) under an icon / `.footnote` (about 13 pt); selected semibold |
 | Eyes value / endpoint words / multi-face context | `.subheadline.weight(.medium).monospacedDigit()` / `.footnote` / `.caption2` |
 
 The photo editor's Dynamic Type cap at `.xLarge` was removed on 2026-11-13, with Jason's approval (interface review option B). The top bar, tool bar, Adjust's tool strip, crop shapes, Looks tiles and Rotate actions, Crop's Cancel/Done header, and the camera's and video's top bars stay at one size like system bars, with Large Content Viewer on their items. Everything in the tool panels follows the reader's text size. The tool panel scrolls once it would take more than 45% of the editor's height, so the photo keeps the rest. At the accessibility sizes, footers (guidance and Reset all), slider rows, the light and colour header and Rotate stack vertically, and value badges, rails and rows grow instead of clipping. The video controls follow the same rule. Default browser text sizes do not establish native Dynamic Type behavior. Retouch's compact mockup labels/value badges are 13 px; check native legibility before treating that as final SwiftUI typography.
@@ -130,9 +153,9 @@ Existing `Space` constants: `xs = 4`, `s = 8`, `m = 12`, `l = 16`, `xl = 24`, `x
 - Adjust panels use 6 pt vertical gaps. Crop and Rotate retain their original subtool row; the light/color hybrid uses a 46 pt strip. Crop ratio tiles use 4 pt gaps; light/color numeric tiles use 2 pt gaps.
 - Light/color control budget: header 44 + gap 6 + slider/endpoints 58 + gap 6 + strip 46 = 160 pt, plus the existing 24 pt vertical padding = 184 pt. Endpoint labels occupy 14 pt below the slider. This is the intended default-size budget, not a native layout measurement.
 - Rotate and light/color Reset all targets are 64 × 44 pt, or 46 × 44 pt in their compact variant. Header item spacing is 8 pt; Rotate's transform-action spacing is 4 pt.
-- Face navigation: two 44 pt rows; each visible backing is 32 pt high with 14 pt corners, 12 pt horizontal label padding and 4 pt item gaps. Minimum category/option widths are 54/58 pt. Overflow fades are 16 pt wide and appear only at edges where content continues.
+- Face navigation: a 46 pt row of icon tiles (since the icon set, 2026-12-16), then a 44 pt row of words whose visible backing is 32 pt high with 14 pt corners, 12 pt horizontal label padding and 4 pt item gaps. Tiles spread over the row when they all fit. Minimum category/option widths are 54/58 pt. Overflow fades are 16 pt wide and appear only at edges where content continues.
 - Eyes controls: a 44 pt slider/value/reset row, then a 4 pt gap before the minimum 28 pt endpoint/Reset all footer. Value badge is 44 × 32 pt with 10 pt corners; selected Reset is 44 × 44 pt with 14 pt corners. Footer reserves 104 pt for the badge/reset columns and two 8 pt gaps so endpoint words align with the slider.
-- Every Face category uses 8 pt top / 12 pt bottom padding, retaining 16 pt horizontal insets. Two 44 pt rails + 44 pt controls + 4 pt gap + 28 pt footer + 20 pt padding = the intended 184 pt minimum. Shared `FaceControlLayout` owns the row, value-badge and footer dimensions, now also reused by Warp and Spot. Warp uses the same insets; Spot retains Heal's 12 pt vertical padding. Native text or multi-face context may increase height.
+- Every Face category uses 6 pt top / 12 pt bottom padding, retaining 16 pt horizontal insets. The 46 pt and 44 pt rails + 44 pt controls + 4 pt gap + 28 pt footer + 18 pt padding = the intended 184 pt minimum. Shared `FaceControlLayout` owns the row, value-badge and footer dimensions, now also reused by Warp and Spot. Warp uses the same insets; Spot retains Heal's 12 pt vertical padding. Native text or multi-face context may increase height.
 
 ### Shared adjustment controls
 
@@ -146,7 +169,7 @@ Existing `Space` constants: `xs = 4`, `s = 8`, `m = 12`, `l = 16`, `xl = 24`, `x
 |---|---|
 | Selected main-rail tool, Crop ratio, or light/color tile | Soft 12% accent backing, accent foreground, semibold caption, short underline; selection remains visible at neutral. The original Crop/Rotate subtool row retains its existing accent-only selection |
 | Changed tool | Existing 6 pt dots on the main rail and non-selected Crop/Rotate subtools; light/color tiles instead replace the icon with a signed number |
-| Neutral light/color setting | SF Symbol in the tile; active value badge shows 0 on a neutral surface; selected Reset is unavailable |
+| Neutral light/color setting | Its icon in the tile; active value badge shows 0 on a neutral surface; selected Reset is unavailable |
 | Edited light/color setting | Signed number occupies the same 44 × 24 pt icon slot; active badge is accented; selected Reset restores only this parameter and its icon |
 | Selected Face category / option | Soft 12% accent backing, accent text, selected semibold label and 14 × 2 pt underline, including at neutral |
 | Edited Face category / option | Separate 6 pt secondary dot, including when selected; original conditional insertion remains. No reserved dot slot or rail-stability change was approved |
@@ -174,17 +197,17 @@ Approved by the user as "Names and moves", then Heal to Remove the same day. The
 | Retouch | Skin, Teeth, Eyes, Hair | Skin: Blemishes, Wrinkles, Under eyes, Even tone; the others as before | Even tone was Tone; Makeup and Liner moved out |
 | Makeup | Lipstick, Blush, Eyeliner, Eyebrows | Rose; Pink; Natural, Winged, Bold; Fill | Retouch's Makeup (Lips, Blush, Brows) and Liner |
 | Adjust | Filters | Soft, Golden, Cool, Film, Vivid, Mono, Rose, Dusk | Was Looks |
-| Remove | | Spot, People, Brush, Erase | The tool was Heal; its busy label is “Removing…” |
+| Remove | | Spot, People, Brush, Erase | The tool was Heal; its icon is an eraser (was a bandage) and its busy label is “Removing…” |
 
 - `FaceArea.features` is the one list of Face's sliders; every slider is in one category only, and its name is `FaceFeature.title`.
-- Makeup is the tenth tool, in the beauty group after Retouch, icon `paintbrush.pointed`. It is Retouch's panel with its own categories. Its values stay in `FaceRetouch`; Reset all and the changed dot count only the open tool's values (`resetMakeup`, `resetRetouch`), each reset one undo step.
+- Makeup is the tenth tool, in the beauty group after Retouch, with a brush as its icon. It is Retouch's panel with its own categories. Its values stay in `FaceRetouch`; Reset all and the changed dot count only the open tool's values (`resetMakeup`, `resetRetouch`), each reset one undo step.
 - The video editor shares the Face and Adjust panels, so it has the same names (no Turn). The camera's Lips slider is called Mouth.
 
 ## Home: approved Quick start
 
 The user selected **Quick start** after reviewing two Mobbin-informed home mockups. It is implemented and pushed in `2dfc24e`. Guided list remains an unselected alternative.
 
-- **Edit a Photo** is the primary blue action, with a 68 pt minimum height and bold title3 text. Camera and Edit a Video sit immediately below as neutral actions with 56 pt minimum heights.
+- **Edit a Photo** is the primary action, in the brand color, with a 68 pt minimum height and bold title3 text. Camera and Edit a Video sit immediately below as neutral actions with 56 pt minimum heights.
 - All eight existing tool shortcuts retain their names, SF Symbols, descriptions and order from `Tool.groups`: Enhance/Adjust; Smooth/Retouch/Face/Warp; Heal/Background. The two-column tiles have 72 pt minimum heights and 12 pt padding. The fixed Yumiro header retains a 44 × 44 pt About action; content scrolls through the tools and privacy text.
 - Semantic colors, system fonts, 14 pt corners, 16 pt content insets and 70% pressed opacity reuse the approved editor styling. Home Dynamic Type is uncapped. Secondary actions and tools switch to one column at xxLarge and above; labels wrap without fixed heights or forced shrinking.
 - Edit a Photo calls `openPhoto(nil)`, preserving the current model-tool selection. Shortcuts call `openPhoto(tool)`; Camera and video keep their existing callbacks. About keeps its existing sheet, including deferring Show the welcome again until dismissal. No new features or destinations were added.
@@ -204,7 +227,7 @@ One horizontally scrolling strip, in the existing order and groups:
 2. Smooth, Retouch, Makeup, Face, Body, Warp.
 3. Remove, Background.
 
-Selected tool: soft blue rounded backing, accent icon/text, semibold label, short underline. Other tools stay neutral; tools with edits retain their existing changed dots. Auto-centering on selection, selection haptics, accessibility labels/selected traits, and tool behavior are retained. Do not add tools or categories.
+Selected tool: soft brand-color rounded backing, accent icon/text, semibold label, short underline. Other tools stay neutral; tools with edits retain their existing changed dots. Auto-centering on selection, selection haptics, accessibility labels/selected traits, and tool behavior are retained. Do not add tools or categories.
 
 ### Balanced top bar
 
@@ -221,16 +244,28 @@ Image aspect-fit sizing, clipping, pinch/pan calculations, photo hold behavior, 
 
 ### Smooth Quiet row
 
-Header has Smooth skin, a fixed blue numeric value badge, and Reset. A full-width native slider sits below, then helper text, with 8 pt vertical spacing. Header and slider have 44 pt interaction frames; value badge is at least 44 x 32 pt.
+Header has Smooth skin, a fixed accent numeric value badge, and Reset. A full-width native slider sits below, then helper text, with 8 pt vertical spacing. Header and slider have 44 pt interaction frames; value badge is at least 44 x 32 pt.
+
+Each face has its own Smooth value (the user, 2026-12-16), like Retouch and Makeup: with several faces the photo shows the face lines (cyan on the picked face, white on the others), a tap on a face picks it, and the slider, value and Reset are that face's. The video editor's Smooth is per person the same way. The camera still smooths every face alike. The first time Smooth opens, every face starts at 30.
 
 Behavior that must remain intact:
 
 - Continuous internal range `0...1`, shown as rounded `0...100`.
-- First entry into Smooth on a photo starts at `0.3` (display **30**) and records the existing automatic edit. Returning to the tool does not reapply it.
+- First entry into Smooth on a photo starts every face at `0.3` (display **30**) as one undo step. Returning to the tool does not reapply it.
 - Reset goes to **0**, not 30. It is disabled near zero (`abs(smooth) < 0.001`) or while busy.
 - Each drag is bracketed by `model.sliderEditing(editing)`; Reset brackets its assignment with `sliderEditing(true/false)`. Each actual drag/reset remains one undo step.
 - Native slider availability follows the existing busy lock. No new no-face restriction was added.
 - Helper: “Edges, eyes and lips stay sharp”; no-face: “No face found in this photo”; busy: “Available when processing finishes”.
+
+## Adjust: nothing moves between its tools (2026-12-16, the user)
+
+Where the Adjust sections below say otherwise, this wins.
+
+- One tool row for every tool, always the same eight tiles in the same order: Crop, Rotate, Auto, Filters, Brightness, Contrast, Saturation, Warmth. Tiles are 46 pt high and one width, at least 54 pt; when they don't all fit, half of the next one shows, with Face's 16 pt fade. A tap never moves the row, unless the tapped tile is cut off: then the row goes to that end.
+- Every tool's controls are a 44 pt header and a 58 pt row with 6 pt gaps, 160 pt with the tool row, so the picture never changes size. `testEveryAdjustToolTakesTheSameRoom` checks this. Only the accessibility text sizes stack and grow.
+- In the header, the name is on the left and the actions are on the right. The value (at least 52 pt wide), Reset and Reset all (46 pt) sit in the same place for every light and color tool, whatever the length of the name; Rotate's Reset and Reset all line up with them.
+- Filters has its slider in the header, in place of its name, and the looks in the row below.
+- Switching tools isn't animated.
 
 ## Adjust → Crop: approved Shape rail
 
@@ -467,7 +502,7 @@ Latest mockup details:
 
 - All three adjustments stay visible: Whiten Teeth, Brighten Eyes, Even Tone.
 - Each row contains label, native-style slider, value badge, and its own 44 x 44 reset button with 14 pt corners.
-- A soft row highlight and short leading accent marker identify the adjustment being edited. Nonzero values are blue; zero values are neutral. Selection and a nonzero effect are distinct concepts.
+- A soft row highlight and short leading accent marker identify the adjustment being edited. Nonzero values are in the accent color; zero values are neutral. Selection and a nonzero effect are distinct concepts.
 - Rows are 44 pt high, with **4 pt gaps between rows/reset buttons**.
 - Helper text has an **8 pt gap below the last row**. This fixes the original cramped footer without merging the reset buttons.
 - Default-size panel budget: `3 * 44 + 2 * 4 + 8 + 18 = 166` pt content, plus **6 pt top / 12 pt bottom padding = 184 pt**. Horizontal padding stays 16 pt.

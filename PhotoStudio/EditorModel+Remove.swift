@@ -32,20 +32,34 @@ extension EditorModel {
                 await self?.record("Warm-up: Remove (LaMa 1024) model", t.load + t.run, peakMB: peak, extra: ["load_ms": t.load, "first_run_ms": t.run])
             }
         }
-        guard let prev = preview, people?.version != sourceVersion, peopleTask == nil else { return }
-        let version = sourceVersion
+        let version = workingVersion
+        guard let prev = preview, people?.version != version, peopleTask?.version != version else { return }
         let task = Task.detached(priority: .userInitiated) { () -> [[UInt8]] in PersonCutout.people(in: prev) }
-        peopleTask = task
+        peopleTask = (version, task)
         Task {
             let t0 = CFAbsoluteTimeGetCurrent()
             let masks = await task.value
-            peopleTask = nil
-            if version == sourceVersion {
+            if peopleTask?.version == version { peopleTask = nil }
+            if version == workingVersion {
                 people = (version, masks)
                 record("Person cutout (\(masks.count) found)", (CFAbsoluteTimeGetCurrent() - t0) * 1000)
             }
         }
     }
+
+    /// The people on the photo as it is now, waiting for them when they're still being found.
+    func currentPeople() async -> [[UInt8]] {
+        preparePeople()
+        let version = workingVersion
+        if let t = peopleTask, t.version == version {
+            let masks = await t.task.value
+            if version == workingVersion { people = (version, masks) }   // this can run before preparePeople's own task
+        }
+        return knownPeople
+    }
+
+    /// The people found, or none when they belong to an earlier version of the photo.
+    var knownPeople: [[UInt8]] { people?.version == workingVersion ? people?.masks ?? [] : [] }
 
     /// People mode: a tap on the selection removes it; a tap on a person adds them to it.
     func peopleTap(at point: CGPoint) async {
@@ -58,17 +72,12 @@ extension EditorModel {
         }
         busy = "Finding the person…"
         defer { busy = nil }
-        if people?.version != sourceVersion {
-            preparePeople()
-            if let t = peopleTask { _ = await t.value }
-        }
-        let known = people?.masks ?? []
+        let known = await currentPeople()
         let faceBoxes = faces.map(\.box)
         let current = selection
         let (picked, ms) = await Task.detached(priority: .userInitiated) { () -> ([UInt8]?, Double) in
             let t0 = CFAbsoluteTimeGetCurrent()
-            guard let found = PersonCutout.person(at: point, in: prev, known: known) else { return (nil, 0) }
-            let one = PersonCutout.split(found, at: point, faces: faceBoxes, width: w, height: h)
+            guard let one = PersonCutout.person(at: point, in: prev, known: known, faces: faceBoxes) else { return (nil, 0) }
             var sel = current.count == w * h ? current : [UInt8](repeating: 0, count: w * h)
             let grown = ObjectRemoval.grow(person: one, others: known, width: w, height: h)
             for k in sel.indices where grown[k] > 127 { sel[k] = 255 }
@@ -121,10 +130,10 @@ extension EditorModel {
 
     /// Adds the shadow (or a dark reflection) joined to the selection.
     func addShadow() async {
-        guard busy == nil, hasSelection, let prev = preview else { return }
+        guard busy == nil, hasSelection, let prev = preview, selection.count == prev.width * prev.height else { return }
         busy = "Finding the shadow…"
         defer { busy = nil }
-        let sel = selection, known = people?.masks ?? []
+        let sel = selection, known = knownPeople
         let (out, added, ms) = await Task.detached(priority: .userInitiated) { () -> ([UInt8], Int, Double) in
             let t0 = CFAbsoluteTimeGetCurrent()
             let add = ObjectRemoval.shadows(of: sel, in: prev, people: known)
@@ -140,7 +149,7 @@ extension EditorModel {
 
     /// Removes the selected area from the full-size photo (one undo step).
     func removeSelection() async {
-        guard busy == nil, hasSelection, var img = working, let prev = preview else { return }
+        guard busy == nil, hasSelection, var img = working, let prev = preview, selection.count == prev.width * prev.height else { return }
         busy = "Removing…"
         defer { busy = nil }
         let sel = selection, pw = prev.width, ph = prev.height
@@ -159,10 +168,11 @@ extension EditorModel {
             pushUndo(before)
             if enhanceOn { healsSinceEnhance.append(.area(mask: sel, width: pw, height: ph)) }
             clearSelection()
-            await setWorking(out, redetectFaces: false)
+            forgetFaces { sel[min(ph - 1, max(0, Int($0.y * CGFloat(ph)))) * pw + min(pw - 1, max(0, Int($0.x * CGFloat(pw))))] > 127 }
+            await setWorking(out, redetectFaces: false, partChanged: true)
             info = "Removed. Undo puts it back."
         } catch {
-            self.error = error.localizedDescription
+            self.error = "Couldn't remove that. Try again. (\(error.localizedDescription))"
         }
     }
 
@@ -212,8 +222,7 @@ extension EditorModel {
         await load(data: data)
         tool = .heal
         healMode = .people
-        preparePeople()
-        if let t = peopleTask { _ = await t.value }
+        _ = await currentPeople()
         guard let prev = preview else { return }
         let p = CGPoint(x: nx * Double(prev.width), y: ny * Double(prev.height))
         await peopleTap(at: p)

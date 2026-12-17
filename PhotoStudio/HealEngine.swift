@@ -118,15 +118,19 @@ final class HealEngine {
         let region = CGRect(x: x0, y: y0, width: side, height: side)
 
         // Image and mask at the model's working size.
-        let ctx512 = img.resampled(region: region, width: size, height: size)
         let maskCrop = HealEngine.cropMask(mask, width: w, region: (x0, y0, side))
-        let mask512 = HealEngine.resizeMask(maskCrop, from: side, to: size)
+        let border = Border(hole: maskCrop, width: side, height: side, n: size)
+        let inner = border.inner(size)
+        var ctx512 = img.resampled(region: region, width: inner.width, height: inner.height)
+        var mask512 = HealEngine.resizeMask(maskCrop, from: side, to: inner.width, inner.height)
+        if !border.isNone { (ctx512, mask512) = HealEngine.mirrored(ctx512, hole: mask512, border) }
         let imageArr = try MLTensors.rgbTensor(from: ctx512, x0: 0, y0: 0, size: size)
         let maskArr = try MLTensors.maskTensor(from: mask512, size: size)
         let res = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["image": imageArr, "mask": maskArr]))
         guard let outArr = res.featureValue(for: "output")?.multiArrayValue else { throw EngineError.badOutput }
         var out512 = RGBAImage(width: size, height: size)
         MLTensors.copyRGB(from: outArr, tx0: 0, ty0: 0, width: size, height: size, into: &out512, dx0: 0, dy0: 0)
+        if !border.isNone { out512 = out512.crop(CGRect(x: border.left, y: border.top, width: inner.width, height: inner.height)) }
         let healed = RGBAImage(cgImage: out512.cgImage(), exactWidth: side, exactHeight: side)
 
         // Paste back with a softened hole edge so the patch blends in.
@@ -174,14 +178,67 @@ final class HealEngine {
         return out
     }
 
-    /// Nearest-neighbour resize of a square mask, so it stays binary.
-    static func resizeMask(_ m: [UInt8], from a: Int, to b: Int) -> [UInt8] {
-        var out = [UInt8](repeating: 0, count: b * b)
-        for y in 0..<b {
-            let sy = min(a - 1, y * a / b)
-            for x in 0..<b { out[y * b + x] = m[sy * a + min(a - 1, x * a / b)] }
+    /// Nearest-neighbour resize of a square mask to `w` x `h`, so it stays binary.
+    static func resizeMask(_ m: [UInt8], from a: Int, to w: Int, _ h: Int) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: w * h)
+        for y in 0..<h {
+            let sy = min(a - 1, y * a / h)
+            for x in 0..<w { out[y * w + x] = m[sy * a + min(a - 1, x * a / w)] }
         }
         return out
+    }
+
+    /// LaMa leaves a smudge where a hole reaches into a corner of its square, even on flat colour: almost black in the
+    /// top-left one, fainter in the others. A hole that close to a corner of the crop is in a corner of the photo, so
+    /// the photo is mirrored outwards there, hole and all, which puts the hole in the middle of real background.
+    struct Border: Equatable {
+        var left = 0, top = 0, right = 0, bottom = 0
+        var isNone: Bool { self == Border() }
+        init() {}
+
+        /// The border, in pixels of the model's `n` x `n`, for a `w` x `h` crop with `hole` in it (> 127 = fill).
+        init(hole: [UInt8], width w: Int, height h: Int, n: Int) {
+            guard let b = MaskOps.bbox(hole, w: w, h: h) else { return }
+            let cw = max(1, w / 16), ch = max(1, h / 16)
+            func near(_ x0: Int, _ y0: Int) -> Bool {
+                for y in y0..<(y0 + ch) { for x in x0..<(x0 + cw) where hole[y * w + x] > 127 { return true } }
+                return false
+            }
+            let tl = near(0, 0), tr = near(w - cw, 0), bl = near(0, h - ch), br = near(w - cw, h - ch)
+            let sides = (left: tl || bl, right: tr || br, top: tl || tr, bottom: bl || br)
+            // A hole along a whole edge is mirrored across that edge only; one in three or four corners stays as it is.
+            let across = !(sides.left && sides.right), down = !(sides.top && sides.bottom)
+            /// Room for the mirrored hole, which reaches `reach` of the crop's `size`, and a sixteenth of the square to spare.
+            func room(_ reach: CGFloat, _ size: Int) -> Int {
+                let more = min(Double(size), Double(reach) + (Double(size) + Double(reach)) / 15)
+                return Int((Double(n) * more / (Double(size) + more)).rounded())
+            }
+            if across && sides.left { left = room(b.maxX, w) }
+            if across && sides.right { right = room(CGFloat(w) - b.minX, w) }
+            if down && sides.top { top = room(b.maxY, h) }
+            if down && sides.bottom { bottom = room(CGFloat(h) - b.minY, h) }
+        }
+
+        /// What's left of the model's `n` x `n` for the crop itself.
+        func inner(_ n: Int) -> (width: Int, height: Int) { (n - left - right, n - top - bottom) }
+    }
+
+    /// `img` and its `hole` mirrored outwards into `border`.
+    static func mirrored(_ img: RGBAImage, hole: [UInt8], _ border: Border) -> (RGBAImage, [UInt8]) {
+        let w = img.width, h = img.height, bw = w + border.left + border.right, bh = h + border.top + border.bottom
+        func source(_ i: Int, _ n: Int) -> Int { min(n - 1, max(0, i < 0 ? -1 - i : i >= n ? 2 * n - 1 - i : i)) }
+        let xs = (0..<bw).map { source($0 - border.left, w) }
+        var out = RGBAImage(width: bw, height: bh)
+        var mask = [UInt8](repeating: 0, count: bw * bh)
+        for y in 0..<bh {
+            let row = source(y - border.top, h) * w
+            for x in 0..<bw {
+                let s = row + xs[x], d = y * bw + x
+                for c in 0..<4 { out.pixels[d * 4 + c] = img.pixels[s * 4 + c] }
+                mask[d] = hole[s]
+            }
+        }
+        return (out, mask)
     }
 
     /// Dilates the mask by `radius`, then box-blurs it by `radius` to give a soft paste edge.

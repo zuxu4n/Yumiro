@@ -1,6 +1,7 @@
 import Accelerate
 import AVFoundation
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import ImageIO
 import Observation
 
@@ -97,6 +98,7 @@ final class LookBox: @unchecked Sendable {
 }
 
 /// One instruction covering the whole video: which track to read, how to turn it upright, and the look.
+/// `early` is the first picture and when it's due, for a video whose sound starts before it.
 final class LookInstruction: NSObject, AVVideoCompositionInstructionProtocol {
     let timeRange: CMTimeRange
     let enablePostProcessing = false
@@ -106,12 +108,15 @@ final class LookInstruction: NSObject, AVVideoCompositionInstructionProtocol {
     let trackID: CMPersistentTrackID
     let orientation: CGImagePropertyOrientation
     let box: LookBox
+    let early: (picture: CIImage, until: CMTime)?
 
-    init(range: CMTimeRange, trackID: CMPersistentTrackID, orientation: CGImagePropertyOrientation, box: LookBox) {
+    init(range: CMTimeRange, trackID: CMPersistentTrackID, orientation: CGImagePropertyOrientation, box: LookBox,
+         early: (picture: CIImage, until: CMTime)? = nil) {
         timeRange = range
         self.trackID = trackID
         self.orientation = orientation
         self.box = box
+        self.early = early
         requiredSourceTrackIDs = [NSNumber(value: trackID)]
     }
 }
@@ -123,20 +128,29 @@ final class LookCompositor: NSObject, AVVideoCompositing {
     private let queue = DispatchQueue(label: "video.compose", qos: .userInitiated)
     private let renderer = LiveRenderer()
     private let tracker = LiveFaceTracker()
-    private let ci = CIContext(mtlDevice: GPU.shared.device)
+    private let ci = CIContext(mtlDevice: GPU.shared.device, options: [.cacheIntermediates: false])
+    private var colours: (video: CGColorSpace, work: CGColorSpace)?   // what frames are handed over in, and worked on in
+    private var lastPicture: CIImage?         // for a moment of the video that has none
     private var lastTime = -Double.infinity   // the last frame its faces were followed in
+    private var lastPlace = Adjustments()     // and how that frame was cropped, turned and flipped
     private var scrubbed = false              // the last one was drawn while scrubbing
-    private var hadFaces = false
+    private var again = 0                     // frames that may still be searched at once for faces that have gone
     private var held: [Int: FaceRoster.Held] = [:]   // who each followed face is
     private var shot: [Float] = []                   // the last frame, very small, to notice a cut
-    private var lastLook = -Double.infinity          // when a cut last had its faces looked for
+    private var moving: Float = 0                    // how much the picture has been changing from frame to frame
     private var drawn = 0, spent = 0.0, slowest = 0.0   // frames drawn and their milliseconds, for the timings log
 
     deinit {
         if drawn >= 60 { CameraController.log(["video_frames": Double(drawn), "video_ms": spent / Double(drawn), "video_slowest_ms": slowest]) }
     }
 
-    let sourcePixelBufferAttributes: [String: any Sendable]? = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+    // Frames come in their own colours, HDR ones with 10 bits, and are only converted here: AVFoundation's own change from
+    // HDR gets a video's first frame wrong.
+    let sourcePixelBufferAttributes: [String: any Sendable]? = [kCVPixelBufferPixelFormatTypeKey as String: [
+        kCVPixelFormatType_32BGRA, kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange, kCVPixelFormatType_420YpCbCr10BiPlanarFullRange]]
+    let supportsWideColorSourceFrames = true
+    let supportsHDRSourceFrames = true
+    let canConformColorOfSourceFrames = true
     let requiredPixelBufferAttributesForRenderContext: [String: any Sendable] = [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
         kCVPixelBufferMetalCompatibilityKey as String: true]
@@ -144,76 +158,129 @@ final class LookCompositor: NSObject, AVVideoCompositing {
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
-        queue.async { [self] in
-            let start = Date()
-            defer {
-                let ms = Date().timeIntervalSince(start) * 1000
-                drawn += 1; spent += ms; slowest = max(slowest, ms)
-            }
-            guard let ins = request.videoCompositionInstruction as? LookInstruction,
-                  let src = request.sourceFrame(byTrackID: ins.trackID),
-                  let upright = request.renderContext.newPixelBuffer() else {
-                request.finish(with: NSError(domain: "Yumiro", code: 1)); return
-            }
-            let w = CVPixelBufferGetWidth(upright), h = CVPixelBufferGetHeight(upright)
-            var img = CIImage(cvPixelBuffer: src).oriented(ins.orientation)
-            img = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
-            let comparing = ins.box.comparing
-            var mirrored = false
-            if !comparing {   // crop, turn, flip, light and colour
-                let adjust = ins.box.adjust
-                mirrored = adjust.mirrored
-                if adjust.auto > 0.001, ins.box.autoTone == nil {   // none of the strip's frames came: this one decides for all
-                    let k = 240 / max(img.extent.width, img.extent.height)
-                    let small = img.transformed(by: CGAffineTransform(scaleX: k, y: k))
-                    ins.box.autoTone = ci.createCGImage(small, from: small.extent.integral).flatMap { AutoTone.analyse([$0]) }
-                }
-                img = adjust.apply(img, autoTone: ins.box.autoTone)
-            }
-            img = img.transformed(by: CGAffineTransform(scaleX: CGFloat(w) / img.extent.width, y: CGFloat(h) / img.extent.height))
-            ci.render(img, to: upright, bounds: CGRect(x: 0, y: 0, width: w, height: h), colorSpace: CGColorSpaceCreateDeviceRGB())
+        // A save keeps the queue busy to its end, and only then would it let go of what each frame leaves behind.
+        queue.async { [self] in autoreleasepool { compose(request) } }
+    }
 
-            let looks = ins.box.looks, plain = comparing || looks.isOff, guideView = ins.box.guideView
-            if plain && guideView == nil { request.finish(withComposedVideoFrame: upright); return }
-            let t = request.compositionTime.seconds
-            let frame = LiveRenderer.rgba(upright)
-            let quick = ins.box.scrubbing && lastTime.isFinite
-            let small = Self.tiny(frame), cut = small.count == shot.count && vDSP.mean(vDSP.absolute(vDSP.subtract(small, shot))) > 18
-            shot = small
-            var lookNow = false
-            if quick {
-                tracker.forgetMotion()
-            } else if scrubbed || t < lastTime || t - lastTime > 1 {
-                tracker.restart(on: frame)   // the first frame, a jump, or the frame a finger stopped on
-                lastLook = t
-            } else if cut, t - lastLook > 0.25 {
-                lookNow = true               // another shot, so other faces; not over and over in a fast pan
-                lastLook = t
-            }
-            scrubbed = quick
-            lastTime = t
-            var found = tracker.follow(frame, time: t, lookNow: lookNow)
-            if quick, found.isEmpty, hadFaces {   // moved too far to follow
-                tracker.restart(on: frame)
-                found = tracker.follow(frame, time: t)
-            }
-            hadFaces = !found.isEmpty
-            let faces = found.map(\.face)
-            let people = ins.box.name(found.map { ($0.track, FaceColours(of: $0.face, in: frame, mirrored: mirrored)) }, held: &held)
-            let shapes = people.map { plain ? FaceShape() : looks[$0] }
-            if let guideView {
-                // As in the photo editor: they follow the shape sliders, and stay 14 points off the face on screen.
-                let scale = min(guideView.width / CGFloat(w), guideView.height / CGFloat(h))
-                ins.box.record(FaceLines(time: t, size: CGSize(width: w, height: h), faces: faces.indices.map { i in
-                    FaceLines.Face(id: people[i], box: faces[i].box,
-                                   curves: FaceAnalyzer.guideCurves(for: faces[i], width: w, height: h, shape: shapes[i], minGap: 14 / max(scale, 0.001)))
-                }))
-            }
-            if plain { request.finish(withComposedVideoFrame: upright); return }
-            let plan = LiveRenderer.plan(faces: faces, shapes: shapes, smooth: looks.smooth, width: w, height: h, frame: frame)
-            let out = renderer.render(upright, plan: plan, into: request.renderContext.newPixelBuffer())
-            request.finish(withComposedVideoFrame: out)
+    private func compose(_ request: AVAsynchronousVideoCompositionRequest) {
+        let start = Date()
+        defer {
+            let ms = Date().timeIntervalSince(start) * 1000
+            drawn += 1; spent += ms; slowest = max(slowest, ms)
         }
+        guard let ins = request.videoCompositionInstruction as? LookInstruction, let out = request.renderContext.newPixelBuffer() else {
+            request.finish(with: NSError(domain: "Yumiro", code: 1)); return
+        }
+        let w = CVPixelBufferGetWidth(out), h = CVPixelBufferGetHeight(out), whole = CGRect(x: 0, y: 0, width: w, height: h)
+        let colours = self.colours ?? Self.colours(of: out)
+        self.colours = colours
+        let picture: CIImage
+        if let src = request.sourceFrame(byTrackID: ins.trackID) {
+            let img = VideoLook.ordinary(CIImage(cvPixelBuffer: src)).oriented(ins.orientation)
+            picture = img.transformed(by: CGAffineTransform(translationX: -img.extent.minX, y: -img.extent.minY))
+            lastPicture = picture
+        } else {
+            let early = ins.early.flatMap { request.compositionTime < $0.until ? $0.picture : nil }
+            picture = early ?? lastPicture ?? CIImage(color: .black).cropped(to: whole)
+        }
+        let comparing = ins.box.comparing
+        let adjust = comparing ? Adjustments() : ins.box.adjust   // crop, turn, flip, light and colour
+        if adjust.auto > 0.001, ins.box.autoTone == nil {   // none of the strip's frames came: this one decides for all
+            let k = 240 / max(picture.extent.width, picture.extent.height)
+            let small = picture.transformed(by: CGAffineTransform(scaleX: k, y: k))
+            ins.box.autoTone = ci.createCGImage(small, from: small.extent.integral).flatMap { AutoTone.analyse([$0]) }
+        }
+        let img = Self.placed(adjust.apply(picture, autoTone: ins.box.autoTone), in: whole)
+
+        let looks = ins.box.looks, plain = comparing || looks.isOff, guideView = ins.box.guideView
+        if plain { ci.render(img, to: out, bounds: whole, colorSpace: colours.video) }
+        if plain && guideView == nil { request.finish(withComposedVideoFrame: out); return }
+
+        // Faces are looked for before light and colour, as on photos, so no slider can hide a face or make it look like
+        // someone else's. A save bigger than the player's picture looks at that size too, and finds the same.
+        let shape = AdjustTool.allCases.filter { $0.value != nil }.reduce(adjust) { $1.reset($0) }
+        let frame = small(Self.placed(shape.apply(picture), in: whole), colours.work)
+        let t = request.compositionTime.seconds
+        let quick = ins.box.scrubbing && lastTime.isFinite
+        var place = shape
+        place.straighten = 0   // its slider moves the face little by little
+        let tiny = Self.tiny(frame)
+        let change = tiny.count == shot.count ? vDSP.mean(vDSP.absolute(vDSP.subtract(tiny, shot))) : 0
+        let sudden = change > 2 * moving   // so not over and over in a fast pan
+        let cut = sudden && change > 18    // another shot, so maybe other faces
+        if cut || place != lastPlace || !quick && (scrubbed || t < lastTime || t - lastTime > 1) {
+            tracker.restart(on: frame)   // also on the first frame, after a jump, and on the frame a finger stopped on
+        } else if quick {
+            tracker.forgetMotion()
+        }
+        shot = tiny
+        moving = max(change, moving / 2)
+        lastPlace = place
+        scrubbed = quick
+        lastTime = t
+        func follow() -> [(track: Int, face: FaceGeometry, colours: FaceColours)] {
+            tracker.follow(frame, time: t).map { ($0.track, $0.face, FaceColours(of: $0.face, in: frame, mirrored: adjust.mirrored)) }
+        }
+        var found = follow()
+        // A cut to a shot much like the last one changes the picture less, but a face followed across it all at once.
+        let swapped = sudden && change > 6 && found.contains { f in held[f.track].map { $0.colours.distance(to: f.colours) > 0.3 } ?? false }
+        if !cut, swapped || found.isEmpty && again > 0 {   // or everyone has gone: they moved too far to follow, or a flash hid them
+            tracker.restart(on: frame)
+            found = follow()
+        }
+        again = found.isEmpty ? again - 1 : 3
+        let faces = found.map(\.face)
+        let people = ins.box.name(found.map { ($0.track, $0.colours) }, held: &held)
+        let shapes = people.map { plain ? FaceShape() : looks[$0] }
+        if let guideView {
+            // As in the photo editor: they follow the shape sliders, and stay 14 points off the face on screen.
+            let scale = min(guideView.width / CGFloat(w), guideView.height / CGFloat(h))
+            ins.box.record(FaceLines(time: t, size: CGSize(width: w, height: h), faces: faces.indices.map { i in
+                FaceLines.Face(id: people[i], box: faces[i].box,
+                               curves: FaceAnalyzer.guideCurves(for: faces[i], width: w, height: h, shape: shapes[i], minGap: 14 / max(scale, 0.001)))
+            }))
+        }
+        guard !plain, !faces.isEmpty, let upright = request.renderContext.newPixelBuffer() else {
+            if !plain { ci.render(img, to: out, bounds: whole, colorSpace: colours.video) }
+            request.finish(withComposedVideoFrame: out); return
+        }
+        ci.render(img, to: upright, bounds: whole, colorSpace: colours.work)
+        let toned = !adjust.colorOff && shapes.contains { $0.retouch.tone > 0.001 }   // Even tone goes by the colours on screen
+        let plan = LiveRenderer.plan(faces: faces, shapes: shapes, width: w, height: h, frame: toned ? LiveRenderer.rgba(upright) : frame)
+        let done = renderer.render(upright, plan: plan, into: request.renderContext.newPixelBuffer())
+        ci.render(CIImage(cvPixelBuffer: done, options: [.colorSpace: colours.work]), to: out, bounds: whole, colorSpace: colours.video)
+        request.finish(withComposedVideoFrame: out)
+    }
+
+    /// The colours frames like `b` hold, by its tags (the player and the saved file go by them too), and the ones to work
+    /// in: what photos are edited in, or as wide as the video's.
+    private static func colours(of b: CVPixelBuffer) -> (CGColorSpace, CGColorSpace) {
+        let tags = CVBufferCopyAttachments(b, .shouldPropagate) ?? [:] as CFDictionary
+        let primaries = (tags as NSDictionary)[kCVImageBufferColorPrimariesKey] as? String
+        let wide = primaries == kCVImageBufferColorPrimaries_P3_D65 as String
+        let video = primaries == nil ? nil : CVImageBufferCreateColorSpaceFromAttachments(tags)?.takeRetainedValue()
+        return (video ?? CGColorSpace(name: CGColorSpace.itur_709)!, wide ? CGColorSpace(name: CGColorSpace.displayP3)! : RGBAImage.colorSpace)
+    }
+
+    /// `img` filling `area`, or whole inside it on black when it's another shape: the original, compared with a cropped or
+    /// turned video.
+    private static func placed(_ img: CIImage, in area: CGRect) -> CIImage {
+        let sx = area.width / img.extent.width, sy = area.height / img.extent.height
+        if abs(sx / sy - 1) < 0.02 { return img.transformed(by: CGAffineTransform(scaleX: sx, y: sy)) }   // only rounded to whole pixels
+        let k = min(sx, sy)
+        return img.transformed(by: CGAffineTransform(translationX: (area.width - img.extent.width * k) / 2, y: (area.height - img.extent.height * k) / 2).scaledBy(x: k, y: k))
+            .composited(over: CIImage(color: .black).cropped(to: area))
+    }
+
+    /// `img` for the face finder, no bigger than the player's picture.
+    private func small(_ img: CIImage, _ colours: CGColorSpace) -> RGBAImage {
+        let k = min(1, VideoLook.maxSide / max(img.extent.width, img.extent.height))
+        var f = RGBAImage(width: Int((img.extent.width * k).rounded()), height: Int((img.extent.height * k).rounded()))
+        let img = k < 1 ? img.transformed(by: CGAffineTransform(scaleX: CGFloat(f.width) / img.extent.width, y: CGFloat(f.height) / img.extent.height)) : img
+        f.pixels.withUnsafeMutableBytes {
+            ci.render(img, toBitmap: $0.baseAddress!, rowBytes: f.width * 4, bounds: CGRect(x: 0, y: 0, width: f.width, height: f.height), format: .RGBA8, colorSpace: colours)
+        }
+        return f
     }
 
     /// The frame's brightness in 32 x 32 places, 0...255.
@@ -279,17 +346,22 @@ final class LookCompositor: NSObject, AVVideoCompositing {
     private(set) var images: [CGImage?] = []
     private(set) var triedOnce = false   // every frame has been asked for at least once
     @ObservationIgnored private var lastError = 0
+    private static let side: CGFloat = 240
 
     /// Fetches the frames in these places, handing over each one as it comes.
     typealias Fetch = @MainActor (_ places: [Int], _ got: (Int, CGImage) -> Void) async -> Void
 
     func load(_ asset: AVAsset, duration: Double, count: Int) async {
+        // An HDR video's frames are drawn as the player shows them, since Auto goes by them.
+        let hdr = (try? await asset.loadTracks(withMediaCharacteristic: .containsHDRVideo))?.isEmpty == false
+        let drawn = hdr ? try? await VideoLook.composition(for: asset, box: LookBox(), maxSide: Self.side) : nil
         let start = Date(), share = duration / Double(count)
         var firstMissing = 0, passes = 0
         await load(count: count, pause: 0.3) { places, got in
             let g = AVAssetImageGenerator(asset: asset)
             g.appliesPreferredTrackTransform = true
-            g.maximumSize = CGSize(width: 240, height: 240)
+            g.videoComposition = drawn
+            g.maximumSize = CGSize(width: Self.side, height: Self.side)
             // Each from the middle of its share of the video, give or take, so a nearby key frame will do.
             g.requestedTimeToleranceBefore = CMTime(seconds: share / 2, preferredTimescale: 600)
             g.requestedTimeToleranceAfter = g.requestedTimeToleranceBefore
@@ -329,16 +401,17 @@ final class LookCompositor: NSObject, AVVideoCompositing {
 }
 
 enum VideoLook {
-    /// The longest side videos are drawn at. Bigger ones (4K) are drawn at this size, for speed.
+    /// The longest side videos are drawn at. Bigger ones (4K) are drawn at this size, for speed, but saved at their own.
     static let maxSide: CGFloat = 1920
+    static let maxSavedSide: CGFloat = 3840
 
     /// A video composition that draws `box`'s look on the asset's first video track, upright.
-    static func composition(for asset: AVAsset, box: LookBox) async throws -> AVVideoComposition? {
+    static func composition(for asset: AVAsset, box: LookBox, maxSide: CGFloat = maxSide) async throws -> AVVideoComposition? {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { return nil }
         let (natural, transform, fps, duration) = try await (track.load(.naturalSize), track.load(.preferredTransform),
                                                              track.load(.nominalFrameRate), asset.load(.duration))
         let orientation = Self.orientation(transform)
-        let turned = [.left, .right].contains(orientation)
+        let turned = [.left, .right, .leftMirrored, .rightMirrored].contains(orientation)
         var size = box.adjust.outputSize(for: turned ? CGSize(width: natural.height, height: natural.width) : natural)
         let k = min(1, maxSide / max(size.width, size.height))
         size = CGSize(width: (size.width * k / 2).rounded() * 2, height: (size.height * k / 2).rounded() * 2)
@@ -347,9 +420,43 @@ enum VideoLook {
         c.customVideoCompositorClass = LookCompositor.self
         c.renderSize = size
         c.frameDuration = CMTime(value: 1, timescale: CMTimeScale(max(1, min(60, fps.rounded()))))
+        // Frames are handed over in these colours, and the saved file says so: an ordinary video's, which HDR ones become
+        // too, or Display P3 if that's what it was. Left unset, some videos get a label that isn't true.
+        let wide = try await track.load(.formatDescriptions).contains { $0.extensions[.colorPrimaries] == .colorPrimaries(.p3_D65) }
+        c.colorPrimaries = wide ? AVVideoColorPrimaries_P3_D65 : AVVideoColorPrimaries_ITU_R_709_2
+        c.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        c.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        var early: (CIImage, CMTime)?
+        if let first = try await track.load(.segments).first(where: { !$0.isEmpty })?.timeMapping.target.start, first > .zero {
+            let g = AVAssetImageGenerator(asset: asset)
+            g.appliesPreferredTrackTransform = true
+            g.dynamicRangePolicy = .matchSource
+            early = try? await (ordinary(CIImage(cgImage: g.image(at: first).image)), first)
+        }
         c.instructions = [LookInstruction(range: CMTimeRange(start: .zero, duration: duration), trackID: track.trackID,
-                                          orientation: orientation, box: box)]
+                                          orientation: orientation, box: box, early: early)]
         return c
+    }
+
+    /// A save of `asset` with `box`'s look, at the video's own size (up to 4K). It keeps the video's own details: when
+    /// and where it was taken, and with what.
+    static func export(_ asset: AVAsset, box: LookBox) async throws -> AVAssetExportSession? {
+        guard let composition = try await composition(for: asset, box: box, maxSide: maxSavedSide),
+              let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHEVCHighestQuality) else { return nil }
+        export.videoComposition = composition
+        export.metadata = try await asset.load(.metadata)
+        return export
+    }
+
+    /// A picture of an HDR video as an ordinary one: white stays white, as it looks on the phone, and what's brighter is
+    /// held back to fit. Other pictures stay as they are.
+    static func ordinary(_ img: CIImage) -> CIImage {
+        guard img.contentHeadroom > 1 else { return img }
+        let f = CIFilter.toneMapHeadroom()
+        f.inputImage = img
+        f.sourceHeadroom = 2
+        f.targetHeadroom = 1
+        return f.outputImage ?? img
     }
 
     /// Draws the paused frame again with the box's newest settings. A seek to the time the player is already at keeps the
@@ -364,11 +471,12 @@ enum VideoLook {
     /// How a track's transform turns its frames, as an image orientation (phone videos are stored sideways).
     static func orientation(_ t: CGAffineTransform) -> CGImagePropertyOrientation {
         let angle = atan2(t.b, t.a) * 180 / .pi
+        let mirrored = t.a * t.d - t.b * t.c < 0
         switch angle.rounded() {
-        case 90: return .right
-        case -90: return .left
-        case 180, -180: return .down
-        default: return .up
+        case 90: return mirrored ? .leftMirrored : .right
+        case -90: return mirrored ? .rightMirrored : .left
+        case 180, -180: return mirrored ? .upMirrored : .down
+        default: return mirrored ? .downMirrored : .up
         }
     }
 }

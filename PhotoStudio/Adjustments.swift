@@ -52,6 +52,16 @@ struct Adjustments: Equatable {
     var mirrored: Bool { flipped != flippedV }
     var isOff: Bool { colorOff && shapeOff }
 
+    /// Mirrors the picture as it's shown, left to right (`across`) or upside down, with its angle and its crop. The flips
+    /// come before the turn, so on a picture turned on its side the two change places.
+    mutating func flip(across: Bool) {
+        if across == (turns % 2 == 0) { flipped.toggle() } else { flippedV.toggle() }
+        straighten = -straighten
+        if let r = cropRect {
+            cropRect = CGRect(x: across ? 1 - r.maxX : r.minX, y: across ? r.minY : 1 - r.maxY, width: r.width, height: r.height)
+        }
+    }
+
     /// The size an image of `size` comes out at after the turn and crop (straightening keeps the size).
     func outputSize(for size: CGSize) -> CGSize {
         let s = turns % 2 == 1 ? CGSize(width: size.height, height: size.width) : size
@@ -84,8 +94,10 @@ struct Adjustments: Equatable {
             // The opposite corner stays put; the frame grows or shrinks by whichever way the finger went further.
             let ax = sx > 0 ? r0.minX : r0.maxX, ay = sy > 0 ? r0.minY : r0.maxY
             var k = max((r0.width + sx * d.dx) / r0.width, (r0.height + sy * d.dy) / r0.height)
+            // On a very long picture even the largest frame can be thinner than the usual smallest: half of that is the limit there.
+            let largest = min(r0.width, r0.height) / max(r0.width, r0.height)
+            k = max(k, min(minSide, largest / 2) / min(r0.width, r0.height))
             k = min(k, (sx > 0 ? 1 - ax : ax) / r0.width, (sy > 0 ? 1 - ay : ay) / r0.height)
-            k = max(k, minSide / min(r0.width, r0.height))
             let w = r0.width * k, h = r0.height * k
             return CGRect(x: sx > 0 ? ax : ax - w, y: sy > 0 ? ay : ay - h, width: w, height: h)
         case .side(let sx, let sy):
@@ -132,10 +144,23 @@ struct Adjustments: Equatable {
                 tc.point4 = CGPoint(x: 1, y: 1)
                 out = tc.outputImage ?? out
             }
-            if abs(contrast) > 0.001 || abs(saturation) > 0.001 {
+            if abs(contrast) > 0.001 {
+                // A curve around middle grey, so no tones are cut off: colorControls' contrast works in linear light, where
+                // more of it turned every grey up to the middle black. Less of it also lifts black and dims white a
+                // little, because skin turns pink when both are held.
+                let c = CGFloat(contrast), quarter = c * (c > 0 ? 0.1 : 0.085), ends = max(0, -c) * 0.08
+                let tc = CIFilter.toneCurve()
+                tc.inputImage = out
+                tc.point0 = CGPoint(x: 0, y: ends)
+                tc.point1 = CGPoint(x: 0.25, y: 0.25 - quarter)
+                tc.point2 = CGPoint(x: 0.5, y: 0.5)
+                tc.point3 = CGPoint(x: 0.75, y: 0.75 + quarter)
+                tc.point4 = CGPoint(x: 1, y: 1 - ends)
+                out = tc.outputImage ?? out
+            }
+            if abs(saturation) > 0.001 {
                 let cc = CIFilter.colorControls()
                 cc.inputImage = out
-                cc.contrast = 1 + contrast * 0.35
                 cc.saturation = 1 + saturation
                 out = cc.outputImage ?? out
             }
@@ -200,13 +225,13 @@ enum AdjustTool: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .crop: return "crop"
-        case .rotate: return "crop.rotate"
-        case .auto: return "wand.and.rays"
-        case .looks: return "camera.filters"
-        case .brightness: return "sun.max"
-        case .contrast: return "circle.lefthalf.filled"
-        case .saturation: return "drop.halffull"
-        case .warmth: return "thermometer.medium"
+        case .rotate: return "rotate"
+        case .auto: return "auto"
+        case .looks: return "filters"
+        case .brightness: return "brightness"
+        case .contrast: return "contrast"
+        case .saturation: return "saturation"
+        case .warmth: return "warmth"
         }
     }
 
@@ -230,9 +255,6 @@ enum AdjustTool: String, CaseIterable, Identifiable {
     /// The value as shown: Auto 0...100, the others −100...+100.
     func label(_ v: Float) -> String { oneWay ? "\(Int((v * 100).rounded()))" : ValueSlider.label(v) }
 
-    /// Tools left out of the row under Crop and Rotate, which has room for six.
-    var colorRowOnly: Bool { self == .auto || self == .looks }
-
     func isChanged(_ a: Adjustments) -> Bool {
         switch self {
         case .crop: return a.crop != .original
@@ -246,14 +268,20 @@ enum AdjustTool: String, CaseIterable, Identifiable {
         var a = a
         switch self {
         case .crop: a.crop = .original; a.cropRect = nil
-        case .rotate: a.turns = 0; a.flipped = false; a.flippedV = false; a.straighten = 0
+        case .rotate:
+            if a.turns % 4 != 0 { a.turns = 0; a.cropRect = nil }   // a turn starts the crop afresh, as Left and Right do
+            if a.flipped { a.flip(across: true) }                   // and a flip takes it along
+            if a.flippedV { a.flip(across: false) }
+            a.straighten = 0
         default: a[keyPath: value!] = 0
         }
         return a
     }
 }
 
-/// The Adjust controls: a row of tools with icons, and above it the picked tool's controls.
+/// The Adjust controls: a row of tools with icons, and above it the picked tool's controls. Picking a tool changes only
+/// those: every tool's controls take the same height (a 44 pt header and a 58 pt row), and the row is the same row in
+/// the same place, so nothing else moves. Only the accessibility text sizes stack the controls and grow.
 /// `editing` brackets every change (true before, false after) so the photo editor can make each one an undo step.
 struct AdjustPanel<Accessory: View>: View {
     @Binding var adjust: Adjustments
@@ -263,38 +291,14 @@ struct AdjustPanel<Accessory: View>: View {
     @ViewBuilder var accessory: () -> Accessory
     @State private var cropEntry: (crop: CropRatio, rect: CGRect?)?   // the crop when Crop was opened, for Cancel
     @State private var lastTool: AdjustTool = .brightness              // where Done and Cancel go back to
+    @State private var toolsInView = 0..<0                              // the tools in the row that aren't cut off
     @State private var confirmed = 0                                    // bumps on Done, for its tap you can feel
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(spacing: 6) {
-            if let path = tool.value {
-                if dynamicTypeSize.isAccessibilitySize {
-                    photoColorHeaderStacked(path)
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        photoColorHeader(path, compact: false)
-                        photoColorHeader(path, compact: true)
-                    }
-                }
-                if tool == .looks { lookPicker.dynamicTypeSize(.large) }   // a strip of filters, sized like a toolbar
-                photoColorSlider(path)
-                photoColorToolRow.dynamicTypeSize(.large)   // a strip of tools, sized like a toolbar
-            } else {
-                if tool == .crop {
-                    // Crop's header (title, Reset, Cancel, Done) works like a navigation bar: one size, items shown large on a long press.
-                    photoCropHeader.dynamicTypeSize(.large)
-                    photoCropControls.dynamicTypeSize(.large).frame(minHeight: 58)
-                } else if dynamicTypeSize.isAccessibilitySize {
-                    photoRotateStacked
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        photoRotateRows(compact: false)
-                        photoRotateRows(compact: true)
-                    }
-                }
-                toolRow.dynamicTypeSize(.large)
-            }
+            controls
+            toolRow.dynamicTypeSize(.large)   // a strip of tools, sized like a toolbar
         }
         .onAppear { if tool == .crop { cropEntry = (adjust.crop, adjust.cropRect) } }
         .onChange(of: tool) { old, new in
@@ -306,20 +310,48 @@ struct AdjustPanel<Accessory: View>: View {
 
     // MARK: Parts
 
+    @ViewBuilder private var controls: some View {
+        if tool == .crop {
+            // Crop's header (title, Reset, Cancel, Done) works like a navigation bar: one size, items shown large on a long press.
+            photoCropHeader.dynamicTypeSize(.large)
+            photoCropControls.dynamicTypeSize(.large).frame(minHeight: 58)
+        } else if let path = tool.value {
+            if dynamicTypeSize.isAccessibilitySize {
+                photoColorHeaderStacked(path)
+                if tool == .looks { lookPicker.dynamicTypeSize(.large) }   // a strip of filters, sized like a toolbar
+                photoColorSlider(path).frame(minHeight: 58)
+            } else if tool == .looks {
+                // Filters has a strip to fit in as well, so its slider takes the place of the name.
+                photoColorHeader(path) { photoColorSlider(path) }
+                lookPicker.dynamicTypeSize(.large).frame(minHeight: 58)
+            } else {
+                photoColorHeader(path) { photoColorTitle }
+                photoColorSlider(path).frame(minHeight: 58)
+            }
+        } else if dynamicTypeSize.isAccessibilitySize {
+            photoRotateStacked
+        } else {
+            ViewThatFits(in: .horizontal) {
+                photoRotateRows(compact: false)
+                photoRotateRows(compact: true)
+            }
+        }
+    }
+
     /// Crop's actions: Cancel puts the crop back as it was when Crop opened; Done keeps it.
     private var photoCropHeader: some View {
         HStack(spacing: 8) {
-            Text("Crop").font(.body.weight(.medium))
+            Text("Crop").font(.subheadline.weight(.medium))
+            Spacer(minLength: 0)
             Button {
                 change { $0 = tool.reset($0) }
             } label: {
-                Image(systemName: "arrow.counterclockwise")
+                StudioIcon("reset", size: 21)
             }
             .buttonStyle(PhotoCropActionStyle(icon: true))
             .disabled(!tool.isChanged(adjust))
             .accessibilityLabel("Reset Crop")
             .accessibilityHint("Returns crop to Original")
-            Spacer(minLength: 0)
             Button("Cancel") { cancelCrop() }
                 .buttonStyle(PhotoCropActionStyle())
                 .accessibilityLabel("Cancel crop")
@@ -340,12 +372,12 @@ struct AdjustPanel<Accessory: View>: View {
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .font(icon ? .system(size: 20) : .subheadline.weight(primary ? .semibold : .regular))
-                .foregroundStyle(!isEnabled ? Color(.tertiaryLabel) : primary ? Color.white : Color.accentText)
+                .foregroundStyle(!isEnabled ? Color(.tertiaryLabel) : primary ? Color.onBrand : Color.accentText)
                 .padding(.horizontal, icon ? 0 : 10)
                 .frame(minWidth: icon ? 44 : 60, minHeight: 44)
                 .background {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(primary ? Color.accentColor.opacity(isEnabled ? 1 : 0.35) : Color(.secondarySystemBackground))
+                        .fill(primary ? Color.brand.opacity(isEnabled ? 1 : 0.35) : Color(.secondarySystemBackground))
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .opacity(configuration.isPressed ? 0.7 : 1)
@@ -354,71 +386,143 @@ struct AdjustPanel<Accessory: View>: View {
 
     private func confirmCrop() {
         confirmed += 1
-        withMovement { tool = lastTool }
+        tool = lastTool
     }
 
     private func cancelCrop() {
         if let e = cropEntry { change { $0.crop = e.crop; $0.cropRect = e.rect } }
-        withMovement { tool = lastTool }
+        tool = lastTool
     }
 
-    /// The tools inside Adjust; the picked one is in the accent colour, and a dot marks a changed one.
+    /// The tools inside Adjust: one row, the same for every tool. A tool that's in view stays where it was tapped; one
+    /// that's cut off brings its end of the row in.
     private var toolRow: some View {
-        HStack(spacing: 0) {
-            ForEach(AdjustTool.allCases.filter { !$0.colorRowOnly }) { t in
-                let on = t == tool
-                Button {
-                    withMovement { tool = t }
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: t.icon)
-                            .frame(width: 40, height: 28)
-                            .overlay(alignment: .topTrailing) {
-                                if t.isChanged(adjust) && !on {
-                                    Circle().fill(.secondary).frame(width: 6, height: 6)
-                                }
-                            }
-                        Text(t.rawValue).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
-                    }
-                    .foregroundStyle(on ? Color.accentText : Color.textSecondary)
-                    .frame(maxWidth: .infinity)
-                    .contentShape(Rectangle())
+        ScrollViewReader { proxy in
+            FaceNavigationRail {
+                HStack(spacing: 0) {
+                    ForEach(AdjustTool.allCases) { t in toolButton(t).id(t) }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(t.rawValue + (t.isChanged(adjust) ? ", changed" : ""))
-                .accessibilityShowsLargeContentViewer { Label(t.rawValue, systemImage: t.icon) }
-                .accessibilityAddTraits(on ? .isSelected : [])
             }
+            .onScrollGeometryChange(for: Range<Int>.self) { g in
+                Self.toolsInView(from: g.visibleRect.minX, width: g.visibleRect.width)
+            } action: { _, new in
+                let first = toolsInView.isEmpty
+                toolsInView = new
+                if first { showTool(proxy) }
+            }
+            .onChange(of: tool) { withMovement { showTool(proxy) } }
         }
+        .frame(height: 46)
         .sensoryFeedback(.selection, trigger: tool)
     }
 
+    private func showTool(_ proxy: ScrollViewProxy) {
+        guard let i = AdjustTool.allCases.firstIndex(of: tool), !toolsInView.isEmpty else { return }
+        if i >= toolsInView.upperBound { proxy.scrollTo(AdjustTool.allCases.last!, anchor: .trailing) }
+        if i < toolsInView.lowerBound { proxy.scrollTo(AdjustTool.allCases.first!, anchor: .leading) }
+    }
+
+    /// The tools that can be seen whole in a row `width` wide that's scrolled to `x`.
+    static func toolsInView(from x: CGFloat, width: CGFloat) -> Range<Int> {
+        let w = toolWidth(in: width), count = AdjustTool.allCases.count
+        guard w > 0 else { return 0..<0 }
+        let first = min(count, max(0, Int(((x - 1) / w).rounded(.up))))
+        return first..<max(first, min(count, Int(((x + width + 1) / w).rounded(.down))))
+    }
+
+    /// All the tools side by side when there's room; otherwise as many as fit and half of the next, which shows there are more.
+    static func toolWidth(in row: CGFloat) -> CGFloat {
+        let least: CGFloat = 54   // "Brightness" at caption size
+        let all = CGFloat(AdjustTool.allCases.count)
+        if row >= all * least { return row / all }
+        return row / (max(1, (row / least - 0.5).rounded(.down)) + 0.5)
+    }
+
+    /// A light or colour tool that's been changed shows its value in place of its icon; Crop and Rotate get a dot.
+    private func toolButton(_ t: AdjustTool) -> some View {
+        let on = t == tool
+        let changed = t.isChanged(adjust)
+        return Button {
+            tool = t
+            // One tap on Auto turns it on (one undo step); its slider then sets how much.
+            if t == .auto && !changed { change { $0.auto = Adjustments.autoStart } }
+            if t == .looks && !changed { change { $0.lookAmount = Adjustments.lookStart } }
+        } label: {
+            VStack(spacing: 2) {
+                Group {
+                    if changed, let path = t.value {
+                        Text(t.label(adjust[keyPath: path]))
+                            .font(.subheadline.weight(.medium).monospacedDigit())
+                            .foregroundStyle(Color.accentText)
+                    } else {
+                        StudioIcon(t.icon, size: 24, selected: on)
+                    }
+                }
+                .frame(width: 44, height: 24)
+                .overlay(alignment: .topTrailing) {
+                    if changed && t.value == nil && !on {
+                        Circle().fill(.secondary).frame(width: 6, height: 6)
+                    }
+                }
+                Text(t.rawValue)
+                    .font(.caption2.weight(on ? .semibold : .regular))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(on ? Color.accentText : Color.textSecondary)
+            .containerRelativeFrame(.horizontal) { row, _ in Self.toolWidth(in: row) }
+            .frame(height: 46)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(on ? Color.brandSoft : .clear)
+            }
+            .overlay(alignment: .bottom) {
+                if on {
+                    Capsule().fill(Color.accentColor)
+                        .frame(width: 14, height: 2).padding(.bottom, 2)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PhotoCropRatioStyle())
+        .accessibilityLabel(t.rawValue + (changed ? ", changed" : ""))
+        .accessibilityValue(t.value.map { t.label(adjust[keyPath: $0]) } ?? "")
+        .accessibilityShowsLargeContentViewer { StudioLabel.held(t.rawValue, icon: t.icon) }
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// The picked tool's name. It takes the room that's left, so the value and the buttons stay put whatever its length.
+    private var photoColorTitle: some View {
+        Text(tool.rawValue)
+            .font(.subheadline.weight(.medium))
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     /// The selected color adjustment keeps one focused slider; edited peers show their signed values.
-    private func photoColorHeader(_ path: WritableKeyPath<Adjustments, Float>, compact: Bool) -> some View {
+    private func photoColorHeader(_ path: WritableKeyPath<Adjustments, Float>, @ViewBuilder leading: () -> some View) -> some View {
         HStack(spacing: 8) {
-            Text(tool.rawValue).font(.subheadline.weight(.medium)).fixedSize()
+            leading()
             Text(tool.label(adjust[keyPath: path]))
                 .font(.subheadline.weight(.medium).monospacedDigit())
                 .foregroundStyle(tool.isChanged(adjust) ? Color.accentText : Color.textSecondary)
-                .frame(minWidth: 44, minHeight: 32)
+                .frame(minWidth: 52, minHeight: 32)   // as wide as +100 needs, so it doesn't grow as the slider moves
                 .fixedSize()
                 .background {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(tool.isChanged(adjust) ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
+                        .fill(tool.isChanged(adjust) ? Color.brandSoft : Color(.secondarySystemBackground))
                 }
                 .accessibilityHidden(true)
             Button {
                 change { $0 = tool.reset($0) }
             } label: {
-                Image(systemName: "arrow.counterclockwise").font(.system(size: 20))
+                StudioIcon("reset", size: 21)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(PhotoRotateButtonStyle(accent: true))
             .disabled(!tool.isChanged(adjust))
             .accessibilityLabel("Reset \(tool.rawValue)")
             .accessibilityHint("Returns this adjustment to zero")
-            Spacer(minLength: 0)
-            photoResetAll(compact: compact)
+            photoResetAll
             accessory()
         }
         .frame(minHeight: 44)
@@ -438,13 +542,13 @@ struct AdjustPanel<Accessory: View>: View {
                     .fixedSize()
                     .background {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(tool.isChanged(adjust) ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
+                            .fill(tool.isChanged(adjust) ? Color.brandSoft : Color(.secondarySystemBackground))
                     }
                     .accessibilityHidden(true)
                 Button {
                     change { $0 = tool.reset($0) }
                 } label: {
-                    Image(systemName: "arrow.counterclockwise").font(.system(size: 20)).frame(width: 44, height: 44)
+                    StudioIcon("reset", size: 21).frame(width: 44, height: 44)
                 }
                 .buttonStyle(PhotoRotateButtonStyle(accent: true))
                 .disabled(!tool.isChanged(adjust))
@@ -505,7 +609,7 @@ struct AdjustPanel<Accessory: View>: View {
                                 .frame(minWidth: 58, minHeight: 36)
                                 .background {
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .fill(on ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
+                                        .fill(on ? Color.brandSoft : Color(.secondarySystemBackground))
                                 }
                                 .overlay(alignment: .bottom) {
                                     if on { Capsule().fill(Color.accentColor).frame(width: 14, height: 2).padding(.bottom, 3) }
@@ -526,119 +630,9 @@ struct AdjustPanel<Accessory: View>: View {
     }
 
     private func photoColorSlider(_ path: WritableKeyPath<Adjustments, Float>) -> some View {
-        VStack(spacing: 0) {
-            ValueSlider(value: valueBinding(path), range: tool.range, editing: editing, showsValue: false)
-                .accessibilityLabel(tool.rawValue)
-                .accessibilityValue(tool.label(adjust[keyPath: path]))
-            HStack {
-                if tool.range.lowerBound == 0 {
-                    Text("0")
-                    Spacer()
-                    Text("100")
-                } else {
-                    Text("−100")
-                    Spacer()
-                    Text("0")
-                    Spacer()
-                    Text("+100")
-                }
-            }
-            .font(.caption2.monospacedDigit())
-            .foregroundStyle(Color.textSecondary)
-            .frame(minHeight: 14)
-            .accessibilityHidden(true)
-        }
-        .frame(minHeight: 58)
-    }
-
-    private var photoColorToolRow: some View {
-        GeometryReader { geo in
-            let geometryWidth = max(44, geo.size.width / 6)
-            let colorWidth = max(52, (geo.size.width - 2 * geometryWidth - 6) / 6)
-            HStack(spacing: 0) {
-                ForEach([AdjustTool.crop, .rotate]) { t in
-                    Button {
-                        withMovement { tool = t }
-                    } label: {
-                        VStack(spacing: 4) {
-                            Image(systemName: t.icon)
-                                .frame(width: 40, height: 28)
-                                .overlay(alignment: .topTrailing) {
-                                    if t.isChanged(adjust) {
-                                        Circle().fill(.secondary).frame(width: 6, height: 6)
-                                    }
-                                }
-                            Text(t.rawValue).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
-                        }
-                        .foregroundStyle(Color.textSecondary)
-                        .frame(width: geometryWidth, height: 46)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(t.rawValue + (t.isChanged(adjust) ? ", changed" : ""))
-                .accessibilityShowsLargeContentViewer { Label(t.rawValue, systemImage: t.icon) }
-                }
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 2) {
-                            ForEach(AdjustTool.allCases.filter { $0.value != nil }) { t in
-                                photoColorTool(t, width: colorWidth).id(t)
-                            }
-                        }
-                    }
-                    .onAppear { proxy.scrollTo(tool, anchor: .center) }
-                    .onChange(of: tool) { _, selected in
-                        withMovement { proxy.scrollTo(selected, anchor: .center) }
-                    }
-                }
-            }
-        }
-        .frame(height: 46)
-        .sensoryFeedback(.selection, trigger: tool)
-    }
-
-    private func photoColorTool(_ t: AdjustTool, width: CGFloat) -> some View {
-        let on = t == tool
-        let changed = t.isChanged(adjust)
-        return Button {
-            withMovement { tool = t }
-            // One tap on Auto turns it on (one undo step); its slider then sets how much.
-            if t == .auto && !changed { change { $0.auto = Adjustments.autoStart } }
-            if t == .looks && !changed { change { $0.lookAmount = Adjustments.lookStart } }
-        } label: {
-            VStack(spacing: 2) {
-                Group {
-                    if changed, let path = t.value {
-                        Text(t.label(adjust[keyPath: path]))
-                            .font(.subheadline.weight(.medium).monospacedDigit())
-                            .foregroundStyle(Color.accentText)
-                    } else {
-                        Image(systemName: t.icon).font(.system(size: 20))
-                    }
-                }
-                .frame(width: 44, height: 24)
-                Text(t.rawValue)
-                    .font(.caption2.weight(on ? .semibold : .regular))
-                    .lineLimit(1).minimumScaleFactor(0.8)
-            }
-            .foregroundStyle(on ? Color.accentText : Color.textSecondary)
-            .frame(width: width, height: 46)
-            .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.accentColor.opacity(on ? 0.12 : 0))
-            }
-            .overlay(alignment: .bottom) {
-                if on {
-                    Capsule().fill(Color.accentColor)
-                        .frame(width: 14, height: 2).padding(.bottom, 2)
-                }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(PhotoCropRatioStyle())
-        .accessibilityLabel(t.rawValue + (changed ? ", changed" : ""))
-        .accessibilityValue(t.value.map { ValueSlider.label(adjust[keyPath: $0]) } ?? "")
-        .accessibilityAddTraits(on ? .isSelected : [])
+        ValueSlider(value: valueBinding(path), range: tool.range, editing: editing, showsValue: false)
+            .accessibilityLabel(tool.rawValue)
+            .accessibilityValue(tool.label(adjust[keyPath: path]))
     }
 
     /// The approved Shape rail keeps the original order, ratios, and one-step crop changes.
@@ -653,7 +647,7 @@ struct AdjustPanel<Accessory: View>: View {
                         } label: {
                             VStack(spacing: 5) {
                                 Group {
-                                    if r == .free { Image(systemName: "crop") } else { RatioIcon(ratio: r.value) }
+                                    if r == .free { StudioIcon("crop.free", size: 26, selected: on) } else { RatioIcon(ratio: r.value, selected: on) }
                                 }
                                 .frame(width: 26, height: 26)
                                 Text(r.rawValue)
@@ -665,7 +659,7 @@ struct AdjustPanel<Accessory: View>: View {
                             .frame(height: 58)
                             .background {
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(Color.accentColor.opacity(on ? 0.12 : 0))
+                                    .fill(on ? Color.brandSoft : .clear)
                             }
                             .overlay(alignment: .bottom) {
                                 if on {
@@ -697,25 +691,25 @@ struct AdjustPanel<Accessory: View>: View {
 
     /// Left, Right, Across, Up/down and Reset Rotate.
     @ViewBuilder private var photoRotateActionButtons: some View {
-                photoTransformButton("rotate.left", "Left", "Turn left 90 degrees") {
+                photoTransformButton("turn.left", "Left", "Turn left 90 degrees") {
                     change { $0.turns = ($0.turns + 3) % 4; $0.cropRect = nil }
                 }
-                photoTransformButton("rotate.right", "Right", "Turn right 90 degrees") {
+                photoTransformButton("turn.right", "Right", "Turn right 90 degrees") {
                     change { $0.turns = ($0.turns + 1) % 4; $0.cropRect = nil }
                 }
-                photoTransformButton("arrow.left.and.right.righttriangle.left.righttriangle.right", "Across", "Flip across",
+                photoTransformButton("flip.across", "Across", "Flip across",
                                      selected: adjust.turns % 2 == 1 ? adjust.flippedV : adjust.flipped) {
-                    change { if $0.turns % 2 == 1 { $0.flippedV.toggle() } else { $0.flipped.toggle() } }
+                    change { $0.flip(across: true) }
                 }
-                photoTransformButton("arrow.up.and.down.righttriangle.up.righttriangle.down", "Up/down", "Flip upside down",
+                photoTransformButton("flip.updown", "Up/down", "Flip upside down",
                                      selected: adjust.turns % 2 == 1 ? adjust.flipped : adjust.flippedV) {
-                    change { if $0.turns % 2 == 1 { $0.flipped.toggle() } else { $0.flippedV.toggle() } }
+                    change { $0.flip(across: false) }
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
                 Button {
                     change { $0 = AdjustTool.rotate.reset($0) }
                 } label: {
-                    Image(systemName: "arrow.counterclockwise").font(.system(size: 20))
+                    StudioIcon("reset", size: 21)
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(PhotoRotateButtonStyle(accent: true))
@@ -733,7 +727,7 @@ struct AdjustPanel<Accessory: View>: View {
         VStack(spacing: 6) {
             HStack(spacing: 4) {
                 photoRotateActionButtons
-                if !compact { photoResetAll(compact: false) }
+                if !compact { photoResetAll.padding(.leading, 4) }
             }
             .frame(minHeight: 44)
             HStack(spacing: 8) {
@@ -747,10 +741,11 @@ struct AdjustPanel<Accessory: View>: View {
                                 .foregroundStyle(straightenAtZero ? Color.textSecondary : Color.accentText)
                                 .accessibilityHidden(true)
                         }
+                        .dynamicTypeSize(...DynamicTypeSize.large)   // the slider's 44 pt and this line share the row's 58
                         .frame(minHeight: 18)
                         photoStraightenSlider
                     }
-                    photoResetAll(compact: true)
+                    photoResetAll
                 } else {
                     Text("Straighten").font(.subheadline.weight(.medium)).fixedSize()
                     photoStraightenSlider
@@ -760,7 +755,7 @@ struct AdjustPanel<Accessory: View>: View {
                         .frame(width: 60, height: 32)
                         .background {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(straightenAtZero ? Color(.secondarySystemBackground) : Color.accentColor.opacity(0.12))
+                                .fill(straightenAtZero ? Color(.secondarySystemBackground) : Color.brandSoft)
                         }
                         .accessibilityHidden(true)
                 }
@@ -776,12 +771,15 @@ struct AdjustPanel<Accessory: View>: View {
             .accessibilityLabel("Straighten")
     }
 
-    private func photoResetAll(compact: Bool) -> some View {
+    private var photoResetAll: some View {
         Button {
             change { $0 = Adjustments() }
         } label: {
             Text("Reset\nall").font(.footnote).multilineTextAlignment(.center)
-                .frame(width: compact ? 46 : 64, height: 44)
+                .dynamicTypeSize(...DynamicTypeSize.xLarge)   // two lines in a 44 pt button
+                .fixedSize()
+                .padding(.horizontal, 4)
+                .frame(minWidth: 46, minHeight: 44)
         }
         .buttonStyle(PhotoRotateButtonStyle(accent: true))
         .disabled(adjust.isOff)
@@ -792,7 +790,7 @@ struct AdjustPanel<Accessory: View>: View {
                                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 2) {
-                Image(systemName: icon).font(.system(size: 20)).frame(height: 20)
+                StudioIcon(icon, size: 22, selected: selected == true)
                 Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(width: 44, height: 44)
@@ -806,7 +804,7 @@ struct AdjustPanel<Accessory: View>: View {
         .dynamicTypeSize(.large)   // an icon button with a short caption, sized like a toolbar item
         .accessibilityLabel(label)
         .accessibilityValue(selected.map { $0 ? "On" : "Off" } ?? "")
-        .accessibilityShowsLargeContentViewer { Label(title, systemImage: icon) }
+        .accessibilityShowsLargeContentViewer { StudioLabel.held(title, icon: icon) }
     }
 
     private struct PhotoRotateButtonStyle: ButtonStyle {
@@ -819,7 +817,7 @@ struct AdjustPanel<Accessory: View>: View {
                 .foregroundStyle(!isEnabled ? Color(.tertiaryLabel) : accent || selected ? Color.accentText : Color.primary)
                 .background {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(selected ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
+                        .fill(selected ? Color.brandSoft : Color(.secondarySystemBackground))
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .opacity(configuration.isPressed ? 0.7 : 1)
@@ -857,14 +855,16 @@ extension AdjustPanel where Accessory == EmptyView {
 /// A crop shape's outline, fitted in its frame (the photo's own shape is a dashed box).
 private struct RatioIcon: View {
     let ratio: CGFloat?
+    var selected = false
 
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height) * 0.9
             let r = ratio ?? 1
             let w = r >= 1 ? side : side * r, h = r >= 1 ? side / r : side
-            RoundedRectangle(cornerRadius: 2.5)
-                .stroke(style: StrokeStyle(lineWidth: 1.6, dash: ratio == nil ? [3, 2] : []))
+            RoundedRectangle(cornerRadius: 3)
+                .stroke(style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: ratio == nil ? [2.5, 3.5] : []))
+                .background { RoundedRectangle(cornerRadius: 3).opacity(selected ? 0.36 : 0.18) }   // tinted like StudioIcon
                 .frame(width: w, height: h)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -902,6 +902,7 @@ struct ValueSlider: View {
                 let snapped = twoWay && abs(v) < 0.03 * span / 2 ? 0 : v   // catches at the middle
                 if snapped != value { value = snapped }
             }), in: range, onEditingChanged: editing)
+            .tint(Color.brand)
             if showsValue {
                 Text(text(value))
                     .font(.footnote.monospacedDigit())

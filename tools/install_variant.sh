@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds one UI variant and installs it on the iPhone as its own app, next to the others.
-#   tools/install_variant.sh a      # branch ui-a in ../yumiro-ui-a, installed as "Yumiro A"
+#   tools/install_variant.sh a      # branch ui-a in ../yumiro-ui-a, installed as "Yumiro"
 # Run it from this checkout (the one with the models and Local.xcconfig). The first time it makes the variant's
 # worktree from the branch on GitHub; after that it pulls the branch's newest commits. Models and Local.xcconfig,
 # which git doesn't carry, are copied in when missing. The bundle ID (com.zuxu4n.photostudio.<letter>) and the home
@@ -12,7 +12,8 @@ letter="$1"
 here="$(cd "$(dirname "$0")/.." && pwd)"
 branch="ui-$letter"
 dir="$(dirname "$here")/yumiro-ui-$letter"
-name="Yumiro $(echo "$letter" | tr '[:lower:]' '[:upper:]')"
+name="Yumiro"   # design a is the app; any other letter says which it is
+[ "$letter" = a ] || name="Yumiro $(echo "$letter" | tr '[:lower:]' '[:upper:]')"
 
 git -C "$here" fetch origin "$branch"
 if [ -d "$dir" ]; then

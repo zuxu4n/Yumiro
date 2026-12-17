@@ -1,16 +1,15 @@
 import Accelerate
 import CoreGraphics
 
-/// The sliders' values for a video: Smooth for everyone, and a shape and Retouch values for each person.
+/// The sliders' values for a video: a shape, Smooth and Retouch values for each person.
 struct VideoLooks: Equatable {
-    var smooth: Float = 0
     var faces: [Int: FaceShape] = [:]   // by the person's number in the video's FaceRoster; the first one found is 0
 
     subscript(face: Int) -> FaceShape {
         get { faces[face] ?? FaceShape() }
         set { faces[face] = newValue }
     }
-    var isOff: Bool { smooth <= 0.001 && faces.values.allSatisfy { $0.isOff && $0.retouch.isOff } }
+    var isOff: Bool { faces.values.allSatisfy { $0.isOff && $0.retouch.isOff && $0.smooth <= 0.001 } }
 }
 
 /// What a face looks like, to know it again: its colours at the mesh's 478 points, evened out for brightness and for
@@ -52,6 +51,7 @@ struct FaceRoster {
     struct Held {
         var id: Int
         var sure: Bool   // it has looked just like them, so it can show more of what they look like
+        var colours: FaceColours   // in the last frame
     }
 
     private var people: [Person] = []
@@ -64,6 +64,11 @@ struct FaceRoster {
     /// followed face stays the same person unless it clearly looks like another one.
     mutating func name(_ faces: [(track: Int, colours: FaceColours)], held: inout [Int: Held]) -> [Int] {
         let far = faces.map { f in people.map { $0.distance(f.colours) } }
+        // A face found afresh that looks just like one of the last frame's is still them: the picture only flashed or jumped.
+        for face in faces where held[face.track] == nil {
+            let left = held.filter { h in !faces.contains { $0.track == h.key } }.map { (track: $0.key, far: $0.value.colours.distance(to: face.colours)) }
+            if let near = left.min(by: { $0.far < $1.far }), near.far < Self.different { held[face.track] = held.removeValue(forKey: near.track) }
+        }
         // While only one person has ever been seen, a face on its own is that person, however different it looks: a
         // video of one person must never lose their sliders.
         let several = people.count > 1 || faces.count > 1
@@ -87,10 +92,10 @@ struct FaceRoster {
                 let before = held[face.track]
                 let sure = d < Self.same || (before?.id == people[p].id && before?.sure == true)
                 if sure, d > 0.04, d < 0.25, others > d + Self.same, people[p].looks.count < Self.most { people[p].looks.append(face.colours) }
-                now[face.track] = Held(id: people[p].id, sure: sure)
+                now[face.track] = Held(id: people[p].id, sure: sure, colours: face.colours)
             } else {
                 people.append(Person(id: next, looks: [face.colours]))
-                now[face.track] = Held(id: next, sure: true)
+                now[face.track] = Held(id: next, sure: true, colours: face.colours)
                 next += 1
             }
         }

@@ -17,6 +17,8 @@ struct PersonMatte {
     let fg: [UInt8]             // RGBA: the people's own colours carried out past their edges, for half-covered pixels
     let hasPerson: Bool
     var edits = MatteEdits.none
+    var heads: [CGRect] = []    // the faces found in the photo (normalised), if known: flyaway hair is only kept near them
+    var strands: [UInt8] = []   // 255 where flyaway hair the cutout missed is kept, at the matte's size (empty: nowhere)
 }
 
 /// What Remove background puts behind the people.
@@ -25,9 +27,10 @@ enum CutMode {
     case checker               // the usual grey squares for "see-through", for the preview
     case foreground            // the people's colours, carried out past their edges (for a see-through Save)
     case mask                  // the people's coverage as grey (for a see-through Save's alpha)
+    case flyaways              // how much looks like flyaway hair outside the cutout, as grey, before the strays are dropped
 
     var code: UInt32 {
-        switch self { case .color: return 1; case .checker: return 2; case .foreground: return 4; case .mask: return 3 }
+        switch self { case .color: return 1; case .checker: return 2; case .foreground: return 4; case .mask: return 3; case .flyaways: return 5 }
     }
 }
 
@@ -80,8 +83,9 @@ final class BackgroundBlur {
 
     // MARK: Finding the people
 
-    /// Runs the person cutout on `img` (accurate quality) and prepares the matte, hole and fill.
-    static func personMatte(_ img: RGBAImage) throws -> PersonMatte {
+    /// Runs the person cutout on `img` (accurate quality) and prepares the matte, hole and fill. `heads`: the faces
+    /// found in the photo (normalised boxes), so flyaway hair is only looked for near them.
+    static func personMatte(_ img: RGBAImage, heads: [CGRect] = []) throws -> PersonMatte {
         let req = VNGeneratePersonSegmentationRequest()
         req.qualityLevel = .accurate
         req.outputPixelFormat = kCVPixelFormatType_OneComponent8
@@ -100,7 +104,7 @@ final class BackgroundBlur {
         let on = raw.reduce(0) { $0 + ($1 > 128 ? 1 : 0) }
         let hasPerson = Double(on) > 0.002 * Double(raw.count)
         let base = hasPerson ? refine(raw, mw, mh, guide: img.scaled(toWidth: mw, height: mh)) : [UInt8](repeating: 0, count: mw * mh)
-        return finish(base: base, alpha: base, mw, mh, img, edits: .none)
+        return finish(base: base, alpha: base, mw, mh, img, edits: .none, heads: heads)
     }
 
     /// `m` with `edits` painted over the cutout's own answer, and its fill made again so the background behind a
@@ -113,10 +117,11 @@ final class BackgroundBlur {
             if v > 128 { alpha[k] = UInt8(Int(alpha[k]) + (255 - Int(alpha[k])) * (Int(v) - 128) / 127) }
             else if v < 128 { alpha[k] = UInt8(Int(alpha[k]) * Int(v) / 128) }
         }
-        return finish(base: m.base, alpha: alpha, m.width, m.height, img, edits: edits)
+        return finish(base: m.base, alpha: alpha, m.width, m.height, img, edits: edits, heads: m.heads)
     }
 
-    private static func finish(base: [UInt8], alpha: [UInt8], _ mw: Int, _ mh: Int, _ img: RGBAImage, edits: MatteEdits) -> PersonMatte {
+    private static func finish(base: [UInt8], alpha: [UInt8], _ mw: Int, _ mh: Int, _ img: RGBAImage, edits: MatteEdits,
+                               heads: [CGRect]) -> PersonMatte {
         let on = alpha.reduce(0) { $0 + ($1 > 128 ? 1 : 0) }
         let hasPerson = Double(on) > 0.002 * Double(alpha.count)
         let hs = min(1.0, holeSide / Double(max(img.width, img.height)))
@@ -129,8 +134,65 @@ final class BackgroundBlur {
         let fs = min(1.0, fgSide / Double(max(img.width, img.height)))
         let fw = max(1, Int(Double(img.width) * fs)), fh = max(1, Int(Double(img.height) * fs))
         let fg = hasPerson ? pullPush(img.scaled(toWidth: fw, height: fh), weights: solid(alpha, mw, mh, fw, fh)) : [UInt8](repeating: 0, count: fw * fh * 4)
-        return PersonMatte(width: mw, height: mh, base: base, alpha: alpha, holeWidth: hw, holeHeight: hh, hole: hole, fill: fill,
-                           fgWidth: fw, fgHeight: fh, fg: fg, hasPerson: hasPerson, edits: edits)
+        var matte = PersonMatte(width: mw, height: mh, base: base, alpha: alpha, holeWidth: hw, holeHeight: hh, hole: hole, fill: fill,
+                                fgWidth: fw, fgHeight: fh, fg: fg, hasPerson: hasPerson, edits: edits, heads: heads)
+        if hasPerson {
+            let found = cutOut(img.scaled(toWidth: mw, height: mh), matte: matte, mode: .flyaways)
+            matte.strands = strands((0..<(mw * mh)).map { found.pixels[$0 * 4] }, people: alpha, width: mw, height: mh,
+                                    heads: heads, aspect: Double(img.width) / Double(img.height))
+        }
+        return matte
+    }
+
+    /// Which of the flyaway hair `found` beside the `people` is kept (both at w x h). Not everything coloured like
+    /// them is hair: a window frame beside a dark head or someone's striped sleeve looks the same, pixel by pixel.
+    /// Hair is thin, joined to the person (a strand can fade out for a few pixels) and near a head, when the `heads`
+    /// are known (normalised; `aspect` is the photo's width over its height).
+    static func strands(_ found: [UInt8], people: [UInt8], width w: Int, height h: Int, heads: [CGRect] = [], aspect: Double = 1) -> [UInt8] {
+        var hair = found.map { $0 > 40 ? UInt8(255) : 0 }
+        // Wide patches: a good part of them is left when their edges are worn away, where a lock of hair leaves a few
+        // specks at most. They're grown back a little past where they were.
+        let thin = max(2, max(w, h) / 290)
+        var core = MaskOps.dilate(hair.map { 255 - $0 }, w: w, h: h, r: thin).map { 255 - $0 }
+        var seen = [Bool](repeating: false, count: w * h)
+        for start in core.indices where core[start] > 0 && !seen[start] {
+            var patch = [start], next = 0
+            seen[start] = true
+            while next < patch.count {
+                let k = patch[next], x = k % w
+                next += 1
+                for j in [k - 1, k + 1, k - w, k + w] where j >= 0 && j < w * h && abs(j % w - x) < 2 && core[j] > 0 && !seen[j] {
+                    seen[j] = true
+                    patch.append(j)
+                }
+            }
+            if patch.count < 5 * thin * thin { for k in patch { core[k] = 0 } }
+        }
+        let wide = MaskOps.dilate(core, w: w, h: h, r: thin + 2)
+        for k in hair.indices where wide[k] > 0 { hair[k] = 0 }
+        // Joined to a person, over small gaps.
+        let reach = MaskOps.dilate(hair, w: w, h: h, r: max(1, max(w, h) / 500))
+        var joined = [Bool](repeating: false, count: w * h)
+        var stack: [Int] = []
+        for k in joined.indices where people[k] > 160 { joined[k] = true; stack.append(k) }
+        while let k = stack.popLast() {
+            let x = k % w
+            for j in [k - 1, k + 1, k - w, k + w] where j >= 0 && j < w * h && abs(j % w - x) < 2 && !joined[j] && reach[j] > 0 {
+                joined[j] = true
+                stack.append(j)
+            }
+        }
+        for k in hair.indices where !joined[k] { hair[k] = 0 }
+        var out = MaskOps.blur(MaskOps.dilate(hair, w: w, h: h, r: 2), w: w, h: h, r: 1)
+        for k in out.indices where out[k] > 0 {
+            if wide[k] > 0 { out[k] = 0; continue }
+            if heads.isEmpty { continue }
+            // Full within one and a half face sizes of a face's middle (the shoulders), gone a little further out.
+            let x = (Double(k % w) + 0.5) / Double(w) * aspect, y = (Double(k / w) + 0.5) / Double(h)
+            let d = heads.map { hypot(x - $0.midX * aspect, y - $0.midY) / max($0.width * aspect, $0.height, 1e-6) }.min()!
+            out[k] = UInt8(Double(out[k]) * max(0, min(1, (1.9 - d) / 0.4)))
+        }
+        return out
     }
 
     /// The cutout's edges lined up with the photo's own (a guided filter on brightness), so strands of hair the cutout
@@ -369,6 +431,8 @@ final class BackgroundBlur {
         let alpha = tex(.r8Unorm, matte.width, matte.height); upload(alpha, matte.alpha, 1)
         let fg = tex(.rgba8Unorm, matte.fgWidth, matte.fgHeight); upload(fg, matte.fg, 4)
         let ed = tex(.r8Unorm, edits.width, edits.height); upload(ed, edits.values, 1)
+        let kept = matte.strands.count == matte.width * matte.height   // not made yet, or nobody: no flyaway hair
+        let st = tex(.r8Unorm, kept ? matte.width : 1, kept ? matte.height : 1); upload(st, kept ? matte.strands : [0], 1)
         let prepped = tex(.rgba16Float, small.width, small.height, private: true)
         let blurred = tex(.rgba16Float, small.width, small.height, private: true)
         let dst = tex(.rgba8Unorm, img.width, img.height)
@@ -391,7 +455,7 @@ final class BackgroundBlur {
         var md = mode, col = SIMD4<Float>(color, 1)
         enc.setBytes(&md, length: 4, index: 1); enc.setBytes(&col, length: 16, index: 2)
         enc.setTexture(src, index: 0); enc.setTexture(mode == 0 ? blurred : prepped, index: 1); enc.setTexture(alpha, index: 2); enc.setTexture(dst, index: 3); enc.setTexture(fg, index: 4)
-        enc.setTexture(prepped, index: 5); enc.setTexture(hole, index: 6); enc.setTexture(fill, index: 7); enc.setTexture(ed, index: 8)
+        enc.setTexture(prepped, index: 5); enc.setTexture(hole, index: 6); enc.setTexture(fill, index: 7); enc.setTexture(ed, index: 8); enc.setTexture(st, index: 9)
         enc.setBytes(&f, length: 4, index: 0)
         dispatch(compositePSO, img.width, img.height)
         enc.endEncoding()
@@ -475,6 +539,7 @@ kernel void blurComposite(texture2d<float, access::read> src [[texture(0)]],
                           texture2d<float, access::sample> hole [[texture(6)]],
                           texture2d<float, access::sample> fill [[texture(7)]],
                           texture2d<float, access::sample> edits [[texture(8)]],
+                          texture2d<float, access::sample> strands [[texture(9)]],
                           constant float &fade [[buffer(0)]],
                           constant uint &mode [[buffer(1)]],
                           constant float4 &color [[buffer(2)]],
@@ -491,7 +556,9 @@ kernel void blurComposite(texture2d<float, access::read> src [[texture(0)]],
     float3 bg = toSRGB(blurred.sample(sn, uv).rgb);
     float3 fc = fg.sample(sn, uv).rgb;
     // Flyaway hair the cutout missed: near a person, a pixel that lies between the background behind it and the
-    // person's own colour (and close to that line) is taken as a strand covering that much of it.
+    // person's own colour (and close to that line) is taken as a strand covering that much of it, where `strands`
+    // says it's hair and not a bit of the background.
+    float fly = 0.0;
     float near = hole.sample(sn, uv).r;
     if (near > 0.01 && a < 0.95) {
         float3 b = toSRGB(behind.sample(sn, uv).rgb);
@@ -503,9 +570,11 @@ kernel void blurComposite(texture2d<float, access::read> src [[texture(0)]],
             float busy = fill.sample(sn, uv).a;   // the background's local spread of brightness, x4
             float s = smoothstep(0.2, 0.8, t) * (1.0 - smoothstep(0.03, 0.09, off)) * smoothstep(0.3, 0.9, near)
                     * (1.0 - smoothstep(0.12, 0.3, busy));
-            a = max(a, s);
+            fly = max(0.0, s - a);
+            a = max(a, s * strands.sample(sn, uv).r);
         }
     }
+    if (mode == 5) { dst.write(float4(float3(fly), 1.0), gid); return; }
     // Painted fixes come last: they win over the cutout and the flyaway search.
     float e = edits.sample(sn, uv).r;
     if (e > 0.51) a = mix(a, 1.0, (e - 0.5) * 2.0);

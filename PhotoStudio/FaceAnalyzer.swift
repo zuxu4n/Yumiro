@@ -61,6 +61,7 @@ struct FaceShape: Equatable {
     var forehead: Float = 0   // -1...1, lower or higher hairline
     var pushes: [FacePush] = []   // in the order they were made; applied after the sliders
     var retouch = FaceRetouch()   // the Retouch tab's colour changes; not part of the warp (`isOff`)
+    var smooth: Float = 0     // 0...1, Smooth skin on this face; not part of the warp either
     var meshOff: Bool {
         abs(slim) <= 0.001 && abs(eyes) <= 0.001 && abs(size) <= 0.001 && abs(width) <= 0.001 && abs(headHeight) <= 0.001 && abs(perspective) <= 0.001 && abs(positionX) <= 0.001 && abs(positionY) <= 0.001
             && abs(eyeWidth) <= 0.001 && abs(eyeHeight) <= 0.001 && abs(eyeTilt) <= 0.001 && abs(eyeDistance) <= 0.001
@@ -78,10 +79,12 @@ struct WarpOp {
     var c: SIMD2<Float>      // centre (pixels)
     var r: Float             // radius (pixels)
     var kind: Float          // 0 = translate, 1 = bulge, 2 = Reshape push, 3 = squeeze, 4 = scale, 5 = Perspective translate,
-                             // 6 = skip marker (the next `pad` handles all lie within r of c), 7 = Body › Taller stretch (BodyShape.swift)
+                             // 6 = skip marker (the next `pad` handles all lie within r of c), 7 = Body › Taller stretch (BodyShape.swift),
+                             // 8 = face marker (the same for one face's `pad` handles of every kind)
     var m: SIMD2<Float>      // translate: displacement (pixels); squeeze and scale: the unit axis r is measured along
     var s: Float             // bulge, squeeze or scale: strength; translate: its slider's group (see TranslateGroup)
-    var pad: Float = 0       // squeeze and scale: reach along the other axis (pixels; r is the reach along m)
+    var pad: Float = 0       // squeeze and scale: reach along the other axis (pixels; r is the reach along m); translate: how
+                             // much less it counts in its group's blend (0 = fully, 1 = not at all)
 }
 
 /// Each slider's translate handles are blended among themselves (a weighted average, so its handles and holds can't pile
@@ -133,10 +136,22 @@ enum FaceAnalyzer {
         return faces
     }
 
+    /// The face's own down direction (a unit vector, y down) in a w x h image: at right angles to the line between the eyes,
+    /// on the mouth's side, so it's right for a tilted, sideways or upside-down face too.
+    static func down(of f: FaceGeometry, width w: Int, height h: Int) -> CGVector {
+        func mean(_ ps: [CGPoint]) -> CGPoint { CGPoint(x: ps.map(\.x).reduce(0, +) / CGFloat(ps.count), y: ps.map(\.y).reduce(0, +) / CGFloat(ps.count)) }
+        guard !f.leftEye.isEmpty, !f.rightEye.isEmpty else { return CGVector(dx: 0, dy: 1) }
+        let l = mean(f.leftEye), r = mean(f.rightEye)
+        let dx = (r.x - l.x) * CGFloat(w), dy = (r.y - l.y) * CGFloat(h), len = hypot(dx, dy)
+        return len > 1e-3 ? CGVector(dx: -dy / len, dy: dx / len) : CGVector(dx: 0, dy: 1)
+    }
+
     // MARK: Skin mask for Smooth
 
     /// 8-bit mask at w x h: 255 on face skin (jaw contour plus forehead), 0 on eyes, brows and lips, feathered.
-    static func skinMask(faces: [FaceGeometry], width w: Int, height h: Int) -> [UInt8] {
+    /// `strengths`, one for each face, makes the mask that bright on that face (a face at zero is left out); without it every
+    /// face is white.
+    static func skinMask(faces: [FaceGeometry], strengths: [Float]? = nil, width w: Int, height h: Int) -> [UInt8] {
         var bytes = [UInt8](repeating: 0, count: w * h)
         bytes.withUnsafeMutableBytes { buf in
             guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
@@ -147,14 +162,18 @@ enum FaceAnalyzer {
             ctx.scaleBy(x: 1, y: -1)
             let S = CGSize(width: w, height: h)
             func px(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x * S.width, y: p.y * S.height) }
-            for f in faces where f.contour.count > 4 {
+            for (i, f) in faces.enumerated() where f.contour.count > 4 {
+                let level = strengths.map { i < $0.count ? CGFloat(min(max($0[i], 0), 1)) : 0 } ?? 1
+                guard level > 0.001 else { continue }
                 let jaw = f.contour.map(px)
                 let brows = (f.leftBrow + f.rightBrow).map(px)
-                let chin = jaw.max(by: { $0.y < $1.y }) ?? .zero
-                let browY = brows.isEmpty ? (jaw.map(\.y).min() ?? 0) : brows.map(\.y).reduce(0, +) / CGFloat(brows.count)
-                let lift = (chin.y - browY) * 0.45  // forehead height above the brows
-                let forehead = brows.map { CGPoint(x: $0.x, y: $0.y - lift) }
-                ctx.setFillColor(gray: 1, alpha: 1)
+                let down = down(of: f, width: w, height: h)
+                func depth(_ p: CGPoint) -> CGFloat { p.x * down.dx + p.y * down.dy }   // how far down the face
+                let chin = jaw.map(depth).max() ?? 0
+                let browLevel = brows.map(depth).reduce(0, +) / CGFloat(max(brows.count, 1))
+                let lift = (chin - browLevel) * 0.45  // forehead height above the brows
+                let forehead = brows.map { CGPoint(x: $0.x - down.dx * lift, y: $0.y - down.dy * lift) }
+                ctx.setFillColor(gray: level, alpha: 1)
                 fillHull(ctx, hull(jaw + forehead))
                 ctx.setFillColor(gray: 0, alpha: 1)
                 for region in [f.leftEye, f.rightEye] where !region.isEmpty { fillHull(ctx, scaled(region.map(px), 1.6)) }
@@ -178,8 +197,8 @@ enum FaceAnalyzer {
 
     // MARK: Warp handles for Face shape
 
-    /// Most Reshape pushes kept across all faces (each one is checked by every pixel, so this bounds render time).
-    static let maxPushes = 256
+    /// Most Reshape pushes kept across all faces (each one is checked by every pixel near it, so this bounds render time).
+    static let maxPushes = 1024
 
     /// Local warps (Gustafsson-style translate and bulge) for the Jawline and Eyes sliders, in pixels of a w x h image,
     /// followed by every face's Reshape pushes. `shapes[i]` holds the values for `faces[i]`.
@@ -190,52 +209,62 @@ enum FaceAnalyzer {
         func centroid(_ ps: [CGPoint]) -> SIMD2<Float> {
             ps.reduce(SIMD2<Float>(0, 0)) { $0 + v($1) } / Float(max(ps.count, 1))
         }
-        // Biggest faces first, so the handle cap drops background faces rather than the subject.
+        // Biggest faces first, so the order is always the same (Vision's isn't).
         for i in faces.indices.sorted(by: { faces[$0].box.width > faces[$1].box.width }) where i < shapes.count {
             let f = faces[i], (slim, eyes) = (shapes[i].slim, shapes[i].eyes)
+            var own: [WarpOp] = []
             let faceW = Float(f.box.width) * W
             let mid = f.nose.isEmpty ? v(CGPoint(x: f.box.midX, y: f.box.midY)) : centroid(f.nose)
             if abs(slim) > 0.001, f.mesh.count != 478, f.contour.count > 6 {
-                // Jawline without the mesh (meshOps does it otherwise): pull the jaw line (not the temples) towards the face's vertical centre line (slimmer is
+                // Jawline without the mesh (meshOps does it otherwise): pull the jaw line (not the temples) towards the face's own centre line (slimmer is
                 // negative), or push it out (fuller, at most 5% of the face's width, as more looks swollen).
+                let down = down(of: f, width: w, height: h), across = SIMD2(Float(down.dy), Float(-down.dx))
                 let amount = slim < 0 ? -slim * 0.07 : -slim * 0.05
                 for p in f.contour.dropFirst(2).dropLast(2) {
                     let c = v(p)
-                    let dir: Float = c.x < mid.x ? 1 : -1
-                    ops.append(WarpOp(c: c, r: 0.25 * faceW, kind: 0, m: SIMD2(dir * amount * faceW, 0), s: TranslateGroup.jawline))
+                    let dir: Float = simd_dot(c - mid, across) < 0 ? 1 : -1
+                    own.append(WarpOp(c: c, r: 0.25 * faceW, kind: 0, m: across * dir * amount * faceW, s: TranslateGroup.jawline))
                 }
             }
             if abs(eyes) > 0.001, f.mesh.count != 478 {   // Eyes › Size without the mesh: a bulge on each eye, or a pinch
                 for eye in [f.leftEye, f.rightEye] where eye.count > 2 {
                     let xs = eye.map { Float($0.x) * W }
                     let eyeW = (xs.max() ?? 0) - (xs.min() ?? 0)
-                    ops.append(WarpOp(c: centroid(eye), r: 1.5 * eyeW, kind: 1, m: .zero, s: eyes * 0.3))
+                    own.append(WarpOp(c: centroid(eye), r: 1.5 * eyeW, kind: 1, m: .zero, s: eyes * 0.3))
                 }
             }
             if !shapes[i].meshOff, f.mesh.count == 478 {
-                ops += meshOps(f.mesh.map(v), f.meshDepth.map { Float($0) * W }, shapes[i])
+                own += meshOps(f.mesh.map(v), f.meshDepth.map { Float($0) * W }, shapes[i])
             }
+            ops += withSkips(own)
         }
-        ops = withSkips(Array(ops.prefix(maxSliderOps)))
         // Pushes are applied one after another on top of the slider warp. The shader looks each one up at the
         // point it moved content to (c + m), so content under the finger follows the finger.
         for shape in shapes {
-            for p in shape.pushes {
-                let m = SIMD2(p.dx * W, p.dy * W)
-                ops.append(WarpOp(c: SIMD2(p.x * W, p.y * H) + m, r: p.r * W, kind: 2, m: m, s: 0))
+            for start in stride(from: 0, to: shape.pushes.count, by: pushRun) {
+                let run = shape.pushes[start..<min(start + pushRun, shape.pushes.count)].map { p -> WarpOp in
+                    let m = SIMD2(p.dx * W, p.dy * W)
+                    return WarpOp(c: SIMD2(p.x * W, p.y * H) + m, r: p.r * W, kind: 2, m: m, s: 0)
+                }
+                ops += run
+                // A skip marker after the run, as the shader reads pushes from the last to the first. Pixels outside the
+                // circle aren't moved by any of them, so leaving them out changes nothing.
+                let c = run.reduce(SIMD2<Float>(0, 0)) { $0 + $1.c } / Float(run.count)
+                ops.append(WarpOp(c: c, r: run.map { simd_length($0.c - c) + $0.r }.max()! + 1, kind: 6, m: .zero, s: 0, pad: Float(run.count)))
             }
         }
         return ops
     }
 
-    /// Most slider handles kept across all faces (every slider on one face makes about 700). Biggest faces come
-    /// first, so background faces are dropped first.
-    static let maxSliderOps = 2000
+    /// How many pushes share one skip marker.
+    private static let pushRun = 16
 
-    /// Puts a skip marker (kind 6) before each run of 4 or more translate or depth handles of one group: a circle
+    /// One face's handles with a skip marker (kind 6) before each run of 4 or more translate or depth handles of one group: a circle
     /// holding every handle's reach and move, and how many handles follow. The shader skips the whole run for pixels
-    /// outside it, so a frame costs about as much as the handles near each pixel rather than all of them.
+    /// outside it, so a frame costs about as much as the handles near each pixel rather than all of them. A marker for the
+    /// whole face (kind 8) comes first, so a photo with many faces, each with every slider moved (about 750 handles), stays quick.
     static func withSkips(_ ops: [WarpOp]) -> [WarpOp] {
+        guard !ops.isEmpty else { return [] }
         func key(_ op: WarpOp) -> Float? { op.kind < 0.5 ? op.s : (op.kind > 4.5 && op.kind < 5.5 ? -2 : nil) }
         var out: [WarpOp] = []
         out.reserveCapacity(ops.count + 64)
@@ -253,7 +282,9 @@ enum FaceAnalyzer {
             out.append(contentsOf: run)
             i = j
         }
-        return out
+        let c = ops.reduce(SIMD2<Float>(0, 0)) { $0 + $1.c } / Float(ops.count)
+        let reach = ops.map { simd_length($0.c - c) + max($0.r, $0.pad) }.max()! + 1
+        return [WarpOp(c: c, r: reach, kind: 8, m: .zero, s: 0, pad: Float(out.count))] + out
     }
 
     /// One eye in MediaPipe's mesh: its corners, the upper and lower lid from the outer corner in, and the iris centre.
@@ -635,11 +666,11 @@ enum FaceAnalyzer {
         if s.smile > 0.001 || abs(s.smirk) > 0.001 {
             // Mouth corners up and a little outward; the middle of the lips stays. Smirk lifts one corner on top of
             // Smile: the one on the photo's left (negative) or right (positive). The other corner stays where Smile puts it.
+            // Which corner is which comes from the mouth itself: on a turned face both sit on one side of the cheeks' middle.
             group = TranslateGroup.mouth
-            for i in [61, 291] {
-                let onLeft = simd_dot(m[i] - centre, across) < 0
-                let lift = s.smile * 0.1 + (onLeft ? max(0, -s.smirk) : max(0, s.smirk)) * 0.13
-                move([i], r: 0.45 * mouthW) { p in (-down - 0.3 * inward(p)) * lift * mouthW }
+            for (i, out) in [(61, -across), (291, across)] {
+                let lift = s.smile * 0.1 + (i == 61 ? max(0, -s.smirk) : max(0, s.smirk)) * 0.13
+                move([i], r: 0.45 * mouthW) { _ in (-down + 0.3 * out) * lift * mouthW }
             }
             hold([0, 17], r: 0.3 * mouthW)
         }
@@ -649,7 +680,40 @@ enum FaceAnalyzer {
             move([10, 109, 338, 67, 297], r: 0.28 * faceW) { _ in -down * s.forehead * 0.06 * faceW }
             hold([70, 63, 105, 66, 107, 336, 296, 334, 293, 300], r: 0.15 * faceW)
         }
-        return ops
+        return steadied(ops, m, s)
+    }
+
+    /// The Jaw sliders' handles on the lower outline, steadied so that strong settings don't bend what's beside them:
+    /// - Each gets a still handle on the side it moves away from. The move then fades out evenly from the outline on instead of
+    ///   carrying on and stopping short, which turned the picture over there. For an inward move that's outside the face, so the
+    ///   face itself looks the same and less of the background moves. For an outward move it's inside, in the cheek, so it
+    ///   only comes in above about half strength.
+    /// - Sliders that add up to more than one does alone are eased off together.
+    private static func steadied(_ ops: [WarpOp], _ m: [SIMD2<Float>], _ s: FaceShape) -> [WarpOp] {
+        let values = [TranslateGroup.jawline: s.slim, TranslateGroup.jaw: s.jaw, TranslateGroup.chin: s.chin,
+                      TranslateGroup.jawSize: s.jawSize, TranslateGroup.jawLength: s.jawLength].filter { abs($0.value) > 0.001 }
+        guard !values.isEmpty else { return ops }
+        // How far the sliders together move each point of the outline, against the handles' reach.
+        var pull = [SIMD2<Float>](repeating: .zero, count: lowerOutline.count)
+        let place = ops.map { op in op.kind < 0.5 && values[op.s] != nil ? lowerOutline.firstIndex { m[$0] == op.c } : nil }
+        for (op, i) in zip(ops, place) { if let i { pull[i] += op.m / op.r } }
+        let load = pull.map { simd_length($0) }.max() ?? 0
+        let most: Float = 0.36, over: Float = 0.06   // Slim at full strength, and how much more the others can add
+        let ease = load > most ? (most + over * (1 - exp((most - load) / over))) / load : 1
+        let inside = min(1, max(0, load / 0.13 - 1))
+        var out: [WarpOp] = []
+        out.reserveCapacity(ops.count + 64)
+        for (op, i) in zip(ops, place) {
+            var op = op
+            if op.kind < 0.5, values[op.s] != nil { op.m *= ease }
+            out.append(op)
+            guard let i, let value = values[op.s] else { continue }
+            let a = m[lowerOutline[max(i - 1, 0)]], b = m[lowerOutline[min(i + 1, lowerOutline.count - 1)]]
+            let away = simd_normalize(SIMD2(-(b - a).y, (b - a).x))   // out of the face
+            let (far, weight): (Float, Float) = value < 0 ? (0.8, 1) : (-1, inside)
+            if weight > 0 { out.append(WarpOp(c: op.c + away * far * op.r, r: abs(far) * op.r, kind: 0, m: .zero, s: op.s, pad: 1 - weight)) }
+        }
+        return out
     }
 
     /// Where the slider warp (`ops`, without pushes) takes the content shown at `p`, the same steps as the shader: the
@@ -672,7 +736,7 @@ enum FaceAnalyzer {
             if group != runGroup { flush(); runGroup = group }
             let d = p - op.c, x2 = simd_dot(d, d) / (op.r * op.r)
             guard x2 < 1 else { continue }
-            let wgt = (1 - x2) * (1 - x2)
+            let wgt = (1 - x2) * (1 - x2) * (1 - op.pad)
             run += wgt * op.m; runW += wgt
         }
         flush()
@@ -728,7 +792,7 @@ enum FaceAnalyzer {
                     let dx = p.x - CGFloat(op.c.x), dy = p.y - CGFloat(op.c.y)
                     let x2 = (dx * dx + dy * dy) / CGFloat(op.r * op.r)
                     guard x2 < 1 else { continue }
-                    let wgt = (1 - x2) * (1 - x2)
+                    let wgt = (1 - x2) * (1 - x2) * CGFloat(1 - op.pad)
                     let g = kind < 0.5 ? Int(op.s.rounded()) : 0
                     var e = groups[g] ?? (.zero, 0)
                     e.d.dx += wgt * CGFloat(op.m.x); e.d.dy += wgt * CGFloat(op.m.y); e.ws += wgt
@@ -763,7 +827,7 @@ enum FaceAnalyzer {
         }
         // Both the shape and the ends come from the detected outline: each side is the outline itself, moved
         // outward by a fixed gap along its own normal, from its top point down to where the jaw turns towards
-        // the chin (the outline gets flatter than 45 degrees). The chin stays open.
+        // the chin (the outline gets flatter than 45 degrees, seen with the face upright). The chin stays open.
         // Where they end is set by the size of the head: both sides stop at the same level, 88% of the way from
         // the eyes down to the chin. That distance shrinks when the photo is taken from above, so those guides
         // come out shorter too. On a turned face the side facing the camera runs further down (up to 103%).
@@ -795,7 +859,10 @@ enum FaceAnalyzer {
                 return CGVector(dx: (b.x - a.x) / len, dy: (b.y - a.y) / len)
             }
             var last = s.count - 1
-            for i in 1..<s.count where abs(tangent(i).dy) < abs(tangent(i).dx) { last = i; break }
+            for i in 1..<s.count {
+                let t = tangent(i)
+                if abs(t.dx * down.dx + t.dy * down.dy) < abs(t.dx * down.dy - t.dy * down.dx) { last = i; break }
+            }
             let curve = (0...last).map { i in
                 let t = tangent(i)
                 var nx = -t.dy, ny = t.dx

@@ -30,7 +30,6 @@ struct UndoStep {
     var faces: [FaceGeometry]
     var shapes: [FaceShape]
     var selectedFace: Int?
-    var smooth: Float
     var blur: Float
     var personMatte: PersonMatte?   // the people found on this step's photo, so undoing a Heal needn't look again
     var blurEdits: MatteEdits       // Blur's hand-painted fixes to them
@@ -39,6 +38,7 @@ struct UndoStep {
     var body: BodyShape             // the Body sliders
     var hairShade: HairShade        // Retouch › Hair
     var hairAmount: Float
+    var edit: Int                   // which state of the photo this is, so undoing back to the saved one counts as unchanged
 }
 
 /// Undo and redo steps, newest last. Old undo steps are dropped once the saved pixels pass `maxBytes`, so a long

@@ -1,4 +1,4 @@
-# Yumiro A interface review
+# Yumiro interface review
 
 Run on 2026-11-13 with the better-interface skill from github.com/jakubkrehel/skills (MIT, commit a72290d). The rules are written for the web, so they were applied in iOS terms:
 - accessible names mean VoiceOver labels, values and traits;

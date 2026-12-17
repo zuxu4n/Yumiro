@@ -59,11 +59,12 @@ final class Retouch {
         // Blemishes, Wrinkles and Under eyes: correction fields at the mask size, found once per photo (SkinRepair).
         var corr: [Float] = [0, 0, 0, 0]
         var cw = 1, ch = 1
-        if retouch.contains(where: \.usesRepair) {
-            let small = img.width == mw && img.height == mh ? img : img.scaled(toWidth: mw, height: mh)
-            if let c = SkinRepair.corrections(small, faces: faces, retouch: retouch) { corr = c; cw = mw; ch = mh }
+        var small: RGBAImage?
+        if retouch.contains(where: { $0.usesRepair || $0.blush > 0.001 }) {
+            small = img.width == mw && img.height == mh ? img : img.scaled(toWidth: mw, height: mh)
         }
-        let makeup = makeupMasks(faces: faces, retouch: retouch, width: mw, height: mh)
+        if let small, let c = SkinRepair.corrections(small, faces: faces, retouch: retouch) { corr = c; cw = mw; ch = mh }
+        let makeup = makeupMasks(faces: faces, retouch: retouch, width: mw, height: mh, photo: small)
         let out = shared.run(img, masks: masks, maskWidth: mw, maskHeight: mh, low: low, lowWidth: lw, lowHeight: lh,
                              corr: corr, corrWidth: cw, corrHeight: ch, makeup: makeup)
         // Liner is drawn on its own, at this image's resolution, so it stays crisp at full size.
@@ -99,7 +100,8 @@ final class Retouch {
     }
 
     /// Makeup masks at w x h (RGBA: lips, blush, brows, unused; Liner is EyeLiner's), each scaled by that face's slider; nil without makeup.
-    static func makeupMasks(faces: [FaceGeometry], retouch: [FaceRetouch], width w: Int, height h: Int) -> [UInt8]? {
+    /// `photo` is the photo at w x h, to keep Blush off hair lying on the cheeks.
+    static func makeupMasks(faces: [FaceGeometry], retouch: [FaceRetouch], width w: Int, height h: Int, photo: RGBAImage? = nil) -> [UInt8]? {
         guard retouch.contains(where: { $0.lips > 0.001 || $0.blush > 0.001 || $0.brows > 0.001 }) else { return nil }
         var lips = [UInt8](repeating: 0, count: w * h), blush = lips, brows = lips
         for (i, f) in faces.enumerated() where i < retouch.count && retouch[i].usesMakeup {
@@ -135,6 +137,7 @@ final class Retouch {
                 var m = polygonMask(ovals, w, h, feather: max(3, Int(faceW / 4)))   // very soft, like a brush
                 let skin = FaceAnalyzer.skinMask(faces: [f], width: w, height: h)
                 for p in m.indices { m[p] = UInt8(Int(m[p]) * Int(skin[p]) / 255) }
+                if let photo { keepOffHair(&m, cheeks: centres, photo: photo) }
                 maxInto(&blush, m, r.blush)
             }
             if r.brows > 0.001 {
@@ -148,6 +151,26 @@ final class Retouch {
             out[p * 4] = lips[p]; out[p * 4 + 1] = blush[p]; out[p * 4 + 2] = brows[p]; out[p * 4 + 3] = 0
         }
         return out
+    }
+
+    /// Fades `m` where the photo is much darker than the rest of that cheek. Each cheek on its own: one can be in shadow.
+    private static func keepOffHair(_ m: inout [UInt8], cheeks: [CGPoint], photo: RGBAImage) {
+        let w = photo.width
+        func light(_ p: Int) -> Int { (299 * Int(photo.pixels[p * 4]) + 587 * Int(photo.pixels[p * 4 + 1]) + 114 * Int(photo.pixels[p * 4 + 2])) / 1000 }
+        func cheek(_ p: Int) -> Int {
+            let x = CGFloat(p % w) / CGFloat(w), y = CGFloat(p / w) / CGFloat(photo.height)
+            return cheeks.indices.min { hypot(cheeks[$0].x - x, cheeks[$0].y - y) < hypot(cheeks[$1].x - x, cheeks[$1].y - y) } ?? 0
+        }
+        let on = m.indices.filter { m[$0] > 0 }.map { (p: $0, cheek: cheek($0), light: light($0)) }
+        for c in cheeks.indices {
+            let usual = on.filter { $0.cheek == c && m[$0.p] > 60 }.map(\.light).sorted()
+            guard !usual.isEmpty else { continue }
+            let middle = Float(max(usual[usual.count / 2], 1))
+            for q in on where q.cheek == c {
+                let t = min(max((Float(q.light) / middle - 0.4) / 0.25, 0), 1)
+                m[q.p] = UInt8(Float(m[q.p]) * t * t * (3 - 2 * t))
+            }
+        }
     }
 
     private static func maxInto(_ dst: inout [UInt8], _ src: [UInt8], _ k: Float) {

@@ -30,8 +30,9 @@ final class LiveFaceTracker {
         tracked = []
     }
 
-    /// Starts afresh on this frame, waiting for its faces (a video's first frame, and after a jump to another time), so
-    /// the look is on the frame itself and not a few frames later. A paused video has no later frames.
+    /// Starts afresh on this frame, waiting for its faces (a video's first frame, a cut to another shot, and after a jump
+    /// to another time), so the look is on the frame itself and not a few frames later, and a face standing where another
+    /// one stood isn't taken for it. A paused video has no later frames.
     func restart(on img: RGBAImage) {
         reset()
         framesSinceDetect = 0
@@ -60,16 +61,13 @@ final class LiveFaceTracker {
     /// The faces in this frame (`img`, at `time` seconds), normalised to the frame, biggest first.
     func update(_ img: RGBAImage, time: Double) -> [FaceGeometry] { follow(img, time: time).map(\.face) }
 
-    /// The same, each with the number it keeps for as long as it's followed. `lookNow` finds new faces in this very frame
-    /// (a video that cut to another shot) instead of waiting for the next search.
-    func follow(_ img: RGBAImage, time: Double, lookNow: Bool = false) -> [(track: Int, face: FaceGeometry)] {
+    /// The same, each with the number it keeps for as long as it's followed.
+    func follow(_ img: RGBAImage, time: Double) -> [(track: Int, face: FaceGeometry)] {
         let w = CGFloat(img.width), h = CGFloat(img.height)
         lock.lock()
-        var found = pending ?? []
+        let found = pending ?? []
         pending = nil
-        if lookNow { search += 1 }   // a search still running is on the last shot
         lock.unlock()
-        if lookNow { found = Self.find(in: img); framesSinceDetect = 0 }
         var kept: [Tracked] = []
         for (i, var t) in (tracked + found.map { newTrack($0) }).enumerated() {
             if i >= tracked.count {   // new, unless it's a face that's already followed
@@ -97,7 +95,7 @@ final class LiveFaceTracker {
             lock.unlock()
             if !busy {
                 detectQueue.async { [weak self] in
-                    let found = Self.find(in: img)
+                    let found = autoreleasepool { Self.find(in: img) }
                     guard let self else { return }
                     self.lock.lock()
                     if search == self.search { self.pending = found }

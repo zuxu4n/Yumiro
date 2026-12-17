@@ -14,4 +14,4 @@ The artwork was generated with the built-in image_gen tool. App source code and 
 
 ## App icon
 
-`PhotoStudio/Assets.xcassets/AppIcon.appiconset/AppIcon.png` is Yumiro A's home screen icon: 1024 × 1024, opaque, full-bleed with square corners (iOS applies rounding). It was recolored from the existing Soft Y icon with the built-in image_gen tool to match the original near-black/periwinkle treatment, then resized for the asset catalog. The edit prompt is recorded in `app-icon-prompt.txt`. Only the light icon is supplied; dedicated dark and tinted versions are not drawn yet.
+`PhotoStudio/Assets.xcassets/AppIcon.appiconset/AppIcon.png` is Yumiro's home screen icon: 1024 × 1024, opaque, full-bleed with square corners (iOS applies rounding). It was recolored from the existing Soft Y icon with the built-in image_gen tool to match the original near-black/periwinkle treatment, then resized for the asset catalog. The edit prompt is recorded in `app-icon-prompt.txt`. Only the light icon is supplied; dedicated dark and tinted versions are not drawn yet.

@@ -94,12 +94,14 @@ enum BodyAnalyzer {
 
     /// `b` with missing hips filled in from the rest of the torso, or nil if there's no torso to act on.
     /// - Both hips seen: kept, if they're below the shoulders.
-    /// - One hip: mirrored across the pelvis centre (root) or, without it, across the line down from the neck.
+    /// - One hip: mirrored across the line down from the shoulders. Vision's pelvis and neck are only the middles of its
+    ///   hips and shoulders, and it counts a hidden one as the photo's corner, so with one hidden they're far off.
     /// - Only the pelvis centre: hips either side of it, as far apart as the shoulders suggest.
     /// - No hips at all: the waist line is estimated from the shoulders, down the torso (marked `hipsFromShoulders`).
     static func completed(_ raw: BodyGeometry) -> BodyGeometry? {
         var b = raw
         let sh = [b.shoulders.0, b.shoulders.1].compactMap { $0 }
+        if sh.count == 1 { b.neck = nil }
         let top: CGPoint? = sh.count == 2 ? CGPoint(x: (sh[0].x + sh[1].x) / 2, y: (sh[0].y + sh[1].y) / 2) : (b.neck ?? sh.first)
         let shoulderW: CGFloat? = sh.count == 2 ? hypot(sh[1].x - sh[0].x, sh[1].y - sh[0].y) : nil
         // Joints above the shoulders can't be hips: drop them (Vision's low-confidence guesses can land anywhere).
@@ -110,18 +112,17 @@ enum BodyAnalyzer {
         }
         switch (b.hips.0, b.hips.1) {
         case let (l?, r?):
-            // Hips wider than three shoulders apart are a mismatch: keep only the one nearer the root or the middle.
+            // Hips wider than three shoulders apart are a mismatch: keep only the one nearer the shoulders.
             if let w = shoulderW, hypot(r.x - l.x, r.y - l.y) > 3 * w {
-                let mid = b.root ?? top ?? CGPoint(x: (l.x + r.x) / 2, y: 0)
+                let mid = top ?? CGPoint(x: (l.x + r.x) / 2, y: 0)
                 if hypot(l.x - mid.x, l.y - mid.y) < hypot(r.x - mid.x, r.y - mid.y) { b.hips.1 = nil } else { b.hips.0 = nil }
                 return completed(b)
             }
         case let (one?, nil), let (nil, one?):
-            let centre: CGPoint?
-            if let root = b.root { centre = root }
-            else if let t = top { centre = CGPoint(x: t.x, y: one.y) }   // straight down from the neck
-            else { centre = nil }
-            guard let c = centre else { return nil }
+            guard let t = top else { return nil }
+            // A hip further to the side than the torso is long is a stray guess: the shoulders say more.
+            if abs(one.x - t.x) > max(1.5 * (shoulderW ?? 0), one.y - t.y) { b.hips = (nil, nil); b.root = nil; return completed(b) }
+            let c = CGPoint(x: t.x, y: one.y)   // straight down from the shoulders
             var other = CGPoint(x: 2 * c.x - one.x, y: 2 * c.y - one.y)
             if hypot(other.x - one.x, other.y - one.y) < 1e-3 {
                 let half = (shoulderW ?? 0.1) * 0.35

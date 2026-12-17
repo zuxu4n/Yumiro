@@ -56,10 +56,12 @@ struct WarpOp {
     float2 c;      // centre, pixels
     float r;       // radius, pixels
     float kind;    // 0 = translate, 1 = bulge, 2 = Reshape push, 3 = squeeze (Width), 4 = scale (Size), 5 = Perspective translate,
-                   // 6 = skip marker: the next `pad` handles all lie within r of c
+                   // 6 = skip marker: the next `pad` handles (for pushes, the `pad` before it) all lie within r of c,
+                   // 8 = face marker: the same for one face's `pad` handles of every kind
     float2 m;      // translate displacement, pixels; squeeze and scale: the unit axis r is measured along
     float s;       // bulge, squeeze or scale strength; translate: its slider's group
-    float pad;     // squeeze and scale: reach along the other axis, pixels (r is the reach along m)
+    float pad;     // squeeze and scale: reach along the other axis, pixels (r is the reach along m); translate: how much
+                   // less it counts in its group's blend (0 = fully, 1 = not at all)
 };
 
 // Inverse-mapped local warps: each output pixel looks up where its content comes from.
@@ -82,8 +84,11 @@ kernel void faceWarp(texture2d<float, access::sample> src [[texture(0)]],
     float2 p = float2(gid) + 0.5;
     // Scales are even over the inner 60% of an oval and fade to nothing at its edge (smoothstep), so the face keeps
     // its shape and the hair and background around it bend smoothly. At up to 10% they can't fold.
+    // `count` covers the Reshape pushes at the end of the list too; each slider loop stops at the first of them.
     for (uint k = 0; k < count; k++) {
         WarpOp op = ops[k];
+        if (op.kind > 1.5 && op.kind < 2.5) break;
+        if (op.kind > 7.5) { float2 d = p - op.c; if (dot(d, d) >= op.r * op.r) k += uint(op.pad); continue; }   // a face too far away
         if (op.kind > 5.5 && op.kind < 6.5) { k += uint(op.pad); continue; }   // a run of translates: not needed here
         if (op.kind > 6.5) {
             // Body › Taller (kind 7): rows from c down to r along m move down by up to s * pad (pad = hips to feet),
@@ -109,8 +114,9 @@ kernel void faceWarp(texture2d<float, access::sample> src [[texture(0)]],
     float runW = 0.0, runGroup = -1.0;
     for (uint k = 0; k < count; k++) {
         WarpOp op = ops[k];
-        if (op.kind > 6.5) continue;           // Body › Taller, done above
-        if (op.kind > 5.5) {                   // a run's skip marker: finish the run before, skip this one if too far
+        if (op.kind > 1.5 && op.kind < 2.5) break;
+        if (op.kind > 6.5 && op.kind < 7.5) continue;   // Body › Taller, done above
+        if (op.kind > 5.5) {                   // a run's or face's marker: finish the run before, skip this one if too far
             if (runW > 0.0) q -= run / max(1.0, runW);
             run = 0.0; runW = 0.0; runGroup = -1.0;
             float2 d = p - op.c;
@@ -129,7 +135,7 @@ kernel void faceWarp(texture2d<float, access::sample> src [[texture(0)]],
         float rr = op.r * op.r;
         if (dd >= rr) continue;
         float x2 = dd / rr;
-        float wgt = (1.0 - x2) * (1.0 - x2);   // smooth bump: 1 at the centre, 0 with zero slope at the edge
+        float wgt = (1.0 - x2) * (1.0 - x2) * (1.0 - op.pad);   // smooth bump: 1 at the centre, 0 with zero slope at the edge
         run += wgt * op.m;
         runW += wgt;
     }
@@ -138,6 +144,8 @@ kernel void faceWarp(texture2d<float, access::sample> src [[texture(0)]],
     // They come after the translates, so Width adds to Slim jawline instead of being averaged with it.
     for (uint k = 0; k < count; k++) {
         WarpOp op = ops[k];
+        if (op.kind > 1.5 && op.kind < 2.5) break;
+        if (op.kind > 7.5) { float2 d = q - op.c; if (dot(d, d) >= op.r * op.r) k += uint(op.pad); continue; }
         if (op.kind > 5.5) { if (op.kind < 6.5) k += uint(op.pad); continue; }
         if (op.kind < 2.5 || op.kind > 3.5) continue;
         float2 d = q - op.c;
@@ -149,6 +157,8 @@ kernel void faceWarp(texture2d<float, access::sample> src [[texture(0)]],
     }
     for (uint k = 0; k < count; k++) {
         WarpOp op = ops[k];
+        if (op.kind > 1.5 && op.kind < 2.5) break;
+        if (op.kind > 7.5) { float2 d = q - op.c; if (dot(d, d) >= op.r * op.r) k += uint(op.pad); continue; }
         if (op.kind > 5.5) { if (op.kind < 6.5) k += uint(op.pad); continue; }
         if (op.kind < 0.5 || op.kind > 1.5) continue;  // bulge only
         float2 d = q - op.c;
@@ -162,10 +172,12 @@ kernel void faceWarp(texture2d<float, access::sample> src [[texture(0)]],
     // with it. They come last here (the first thing done to the photo), newest first.
     for (int k = int(count) - 1; k >= 0; k--) {
         WarpOp op = ops[k];
-        if (op.kind < 1.5 || op.kind > 2.5) break;   // Reshape pushes only; they are last in the list
+        bool marker = op.kind > 5.5 && op.kind < 6.5;   // comes after its pushes, as they're read backwards
+        if (!marker && (op.kind < 1.5 || op.kind > 2.5)) break;   // Reshape pushes only; they are last in the list
         float2 d = q - op.c;
         float dd = dot(d, d);
         float rr = op.r * op.r;
+        if (marker) { if (dd >= rr) k -= int(op.pad); continue; }
         if (dd >= rr) continue;
         float x2 = dd / rr;
         q -= op.m * (1.0 - x2) * (1.0 - x2);

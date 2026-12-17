@@ -37,9 +37,10 @@ final class FaceMeshEngine {
     /// the first crop comes from Vision's box and eye line, the second from the first pass's landmarks, which
     /// centres and levels the face better. Nil when the model doesn't see a face there.
     /// `depth` is each point's distance towards the camera from the middle of the head, in image pixels.
+    /// `leftEye` is the one on the photo's left when the face is upright, as Vision names them however the face is turned
+    /// in the photo, so the line from it to `rightEye` says which way up the face is.
     func mesh(in img: RGBAImage, box: CGRect, leftEye: CGPoint, rightEye: CGPoint) throws -> (points: [CGPoint], depth: [CGFloat])? {
-        let (a, b) = leftEye.x < rightEye.x ? (leftEye, rightEye) : (rightEye, leftEye)
-        let angle = atan2(b.y - a.y, b.x - a.x)
+        let angle = atan2(rightEye.y - leftEye.y, rightEye.x - leftEye.x)
         guard let first = try landmarks(in: img, center: CGPoint(x: box.midX, y: box.midY), side: max(box.width, box.height) * 1.5, angle: angle)
         else { return nil }
         let xs = first.points.map(\.x), ys = first.points.map(\.y)

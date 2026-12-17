@@ -29,18 +29,26 @@ enum EyeLiner {
     }
 
     /// Whether a glasses frame crosses the bridge of the nose: a band much darker than the nose's own skin, on the
-    /// face's middle line between the inner eye corners.
+    /// face's middle line between the inner eye corners and at the same height on both sides of it. Strands of hair
+    /// over the nose cross it here and there, not all the way.
     static func wearsGlasses(_ f: FaceGeometry, _ img: RGBAImage) -> Bool {
         let W = CGFloat(img.width), H = CGFloat(img.height)
         func px(_ k: Int) -> CGPoint { CGPoint(x: f.mesh[k].x * W, y: f.mesh[k].y * H) }
         let top = px(168), bottom = px(197), tip = px(4)   // the bridge between the eyes, and the nose tip
+        let left = px(133), right = px(362)                // the inner eye corners
         let skin = luma(img, CGPoint(x: (bottom.x + tip.x) / 2, y: (bottom.y + tip.y) / 2))
-        var darkest: CGFloat = 1
-        for s in 0...24 {
-            let t = CGFloat(s) / 24
-            darkest = min(darkest, luma(img, CGPoint(x: top.x + (bottom.x - top.x) * t, y: top.y + (bottom.y - top.y) * t)))
+        /// The darkest of steps `range` down the bridge, on a line `side` of the way between the eyes from the middle.
+        func darkest(_ side: CGFloat, _ range: ClosedRange<Int>) -> (step: Int, y: CGFloat) {
+            range.map { s in
+                let t = CGFloat(s) / 24
+                return (s, luma(img, CGPoint(x: top.x + (bottom.x - top.x) * t + (right.x - left.x) * side,
+                                             y: top.y + (bottom.y - top.y) * t + (right.y - left.y) * side)))
+            }.min { $0.1 < $1.1 }!
         }
-        return darkest < skin * 0.55
+        let middle = darkest(0, 0...24)
+        guard middle.y < skin * 0.55 else { return false }
+        let near = max(0, middle.step - 5)...min(24, middle.step + 5)
+        return [-0.2, -0.1, 0.1, 0.2].allSatisfy { darkest($0, near).y < skin * 0.55 }
     }
 
     struct Eye {
@@ -58,7 +66,8 @@ enum EyeLiner {
         func px(_ k: Int) -> CGPoint { CGPoint(x: f.mesh[k].x * W, y: f.mesh[k].y * H) }
         let inner = px(e.inner), outer = px(e.outer)
         let width = hypot(outer.x - inner.x, outer.y - inner.y)
-        guard width >= 14 else { return nil }   // too small to draw a line on
+        // Too small to draw a line on. Measured as in the preview (1600 pixels at most), so the saved photo agrees.
+        guard width >= 14 * max(1, max(W, H) / 1600) else { return nil }
         var lid = ([e.inner] + e.upper.reversed() + [e.outer]).map(px)
         let lower = e.lower.map(px)
         let opening = lid + lower
@@ -110,12 +119,13 @@ enum EyeLiner {
         return n
     }
 
-    /// Brightness at a point, averaged over 3 x 3 pixels.
+    /// Brightness at a point, averaged over 3 x 3 pixels of the preview (more on a bigger photo, so both see the same).
     private static func luma(_ img: RGBAImage, _ p: CGPoint) -> CGFloat {
         let cx = Int(p.x.rounded()), cy = Int(p.y.rounded())
+        let r = max(1, (max(img.width, img.height) * 3 / 1600 - 1) / 2)
         var sum = 0, n = 0
-        for y in (cy - 1)...(cy + 1) where y >= 0 && y < img.height {
-            for x in (cx - 1)...(cx + 1) where x >= 0 && x < img.width {
+        for y in (cy - r)...(cy + r) where y >= 0 && y < img.height {
+            for x in (cx - r)...(cx + r) where x >= 0 && x < img.width {
                 let i = (y * img.width + x) * 4
                 sum += 299 * Int(img.pixels[i]) + 587 * Int(img.pixels[i + 1]) + 114 * Int(img.pixels[i + 2])
                 n += 1

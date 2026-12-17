@@ -106,8 +106,7 @@ struct FitZoomButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                Image(systemName: "arrow.down.right.and.arrow.up.left")
-                    .font(.system(size: 20))
+                StudioIcon("fit", size: 20)
                 Text(String(format: "%.1f×", zoom))
                     .font(.footnote.weight(.medium))
                     .monospacedDigit()
@@ -133,7 +132,7 @@ struct CanvasControlBackground: View {
             .fill(.regularMaterial)
             .overlay {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.accentColor.opacity(active ? 0.12 : 0))
+                    .fill(active ? Color.brandSoft : .clear)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)

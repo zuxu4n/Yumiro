@@ -144,7 +144,7 @@ struct VideoEditView: View {
         }
         .overlay(alignment: .top) {
             if let message {
-                Toast(text: message, icon: message == "Saved to Photos" ? "checkmark.circle.fill" : nil)
+                Toast(text: message, icon: message == "Saved to Photos" ? "done.round" : nil)
                     .padding(.top, 60)
                     .task(id: message) {
                         try? await Task.sleep(for: .seconds(2.5))
@@ -167,6 +167,10 @@ struct VideoEditView: View {
             if let loop { NotificationCenter.default.removeObserver(loop) }
             try? FileManager.default.removeItem(at: movie.url)   // our own temporary copy
         }
+        .onReceive(player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main)) { _ in
+            // iOS pauses it for a call or behind another app. At its end it stops only to start again.
+            if player.rate != 0 || player.currentTime().seconds < duration - 0.1 { playing = player.rate != 0 }
+        }
         .onChange(of: looks) { _, new in box.looks = new; refresh() }
         .onChange(of: panel) { sliding = false; updateGuides() }
         .onChange(of: strip.triedOnce) {
@@ -188,13 +192,13 @@ struct VideoEditView: View {
 
     private var topBar: some View {
         HStack {
-            StudioIconButton(icon: "xmark", label: "Close video") { close() }
+            StudioIconButton(icon: "close", label: "Close video") { close() }
                 .disabled(saving != nil)
             Spacer()
             Text("Hold to compare · Pinch to zoom").font(.footnote).foregroundStyle(Color.textSecondary)
             Spacer()
             Button("Save") { Task { await save() } }
-                .buttonStyle(.borderedProminent)
+                .brandButton()
                 .disabled(saving != nil || composition == nil)
                 .accessibilityHint("Saves a copy to Photos")
         }
@@ -203,7 +207,7 @@ struct VideoEditView: View {
     }
 
     private var playButton: some View {
-        StudioIconButton(icon: playing ? "pause.fill" : "play.fill", label: playing ? "Pause" : "Play", onPhoto: true) { togglePlay() }
+        StudioIconButton(icon: playing ? "pause" : "play", label: playing ? "Pause" : "Play", onPhoto: true) { togglePlay() }
     }
 
     /// Where the video is and how long it is, over its corner.
@@ -306,7 +310,7 @@ struct VideoEditView: View {
     /// Which of several faces the sliders change, in the photo editor's words.
     private var whichFace: String? {
         guard onScreen.count > 1, let i = onScreen.sorted().firstIndex(of: selected) else { return nil }
-        return "Face \(i + 1) of \(onScreen.count) · tap another face to switch"
+        return "Face \(i + 1) of \(onScreen.count). Tap another face to switch"
     }
 
     /// One of the selected person's values. Moving its slider makes them the one picked.
@@ -365,7 +369,7 @@ struct VideoEditView: View {
                 FaceNavigationRail {
                     HStack(spacing: Space.xs) {
                         ForEach(VideoRetouch.allCases) { r in
-                            FaceNavigationButton(title: r.rawValue, selected: r == retouch, edited: retouchValue(r).wrappedValue > 0.001, category: true) {
+                            FaceNavigationButton(title: r.rawValue, icon: r.icon, selected: r == retouch, edited: retouchValue(r).wrappedValue > 0.001, category: true) {
                                 retouch = r
                             }
                             .id(r)
@@ -377,29 +381,21 @@ struct VideoEditView: View {
             }
             .sensoryFeedback(.selection, trigger: retouch)
             VStack(alignment: .leading, spacing: Space.xs) {
-                FocusedSlider(name: retouch.rawValue, resetLabel: "Reset \(retouch.rawValue)", hint: "Left: Original. Right: \(retouch.full).",
+                FocusedSlider(name: retouch.rawValue, resetLabel: "Reset \(retouch.rawValue)", hint: (whichFace.map { $0 + ". " } ?? "") + "Left: Original. Right: \(retouch.full).",
                               value: retouchValue(retouch),
                               range: 0...1, editing: { sliding = $0 })
-                PanelFooter(canResetAll: VideoRetouch.allCases.contains { retouchValue($0).wrappedValue > 0.001 }, resetAll: resetRetouch) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        EndpointWords(("Original", retouch.full))
-                        if let whichFace {
-                            Text(retouch.value == nil ? "Smooths every face" : whichFace)
-                                .font(.caption2).foregroundStyle(Color.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
+                PanelFooter(canResetAll: VideoRetouch.allCases.contains { retouchValue($0).wrappedValue > 0.001 }, resetAll: resetRetouch)
             }
         }
     }
 
-    private func retouchValue(_ r: VideoRetouch) -> Binding<Float> { r.value.map { value($0) } ?? $looks.smooth }
+    private func retouchValue(_ r: VideoRetouch) -> Binding<Float> { value(r.value) }
 
-    /// The selected face's Face sliders back to the middle; Retouch stays, as in the photo editor.
+    /// The selected face's Face sliders back to the middle; Smooth and Retouch stay, as in the photo editor.
     private func resetFace() {
         var shape = FaceShape()
         shape.retouch = looks[selected].retouch
+        shape.smooth = looks[selected].smooth
         looks[selected] = shape
     }
 
@@ -450,8 +446,8 @@ struct VideoEditView: View {
     }
 
     private func togglePlay() {
-        if playing { player.pause() } else { player.play() }
-        playing.toggle()
+        if player.rate == 0 { player.play() } else { player.pause() }   // the player's own state: iOS can pause it too
+        playing = player.rate != 0
     }
 
     /// Draws the paused frame again with the new look (a playing video picks it up on the next frame).
@@ -474,7 +470,11 @@ struct VideoEditView: View {
         guard saving == nil, composition != nil else { return }
         player.pause(); playing = false
         saving = 0
-        defer { saving = nil }
+        UIApplication.shared.isIdleTimerDisabled = true   // a phone that locks itself stops the save
+        defer {
+            saving = nil
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
         // Export owns a snapshot: comparison gestures and later preview frames must not change the saved movie.
         let exportBox = LookBox(looks: looks, roster: box.roster, adjust: adjust, autoTone: box.autoTone)
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
@@ -482,13 +482,9 @@ struct VideoEditView: View {
             message = "Yumiro can't add to Photos. You can allow it in Settings › Yumiro."; return
         }
         let asset = AVURLAsset(url: movie.url)
-        guard let composition = try? await VideoLook.composition(for: asset, box: exportBox) else {
+        guard let export = try? await VideoLook.export(asset, box: exportBox) else {
             message = "This video can't be saved. Tap Save to try again."; return
         }
-        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHEVCHighestQuality) else {
-            message = "This video can't be saved. Tap Save to try again."; return
-        }
-        export.videoComposition = composition
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("Yumiro-\(UUID().uuidString).mov")
         defer { try? FileManager.default.removeItem(at: out) }   // Photos moves it on success; failures must release it too
         let progress = Task {
@@ -507,10 +503,13 @@ struct VideoEditView: View {
         }
         progress.cancel()
         do {
+            let taken = try? await asset.load(.creationDate)?.load(.dateValue)
             try await PHPhotoLibrary.shared().performChanges {
                 let options = PHAssetResourceCreationOptions()
                 options.shouldMoveFile = true
-                PHAssetCreationRequest.forAsset().addResource(with: .video, fileURL: out, options: options)
+                let copy = PHAssetCreationRequest.forAsset()
+                copy.addResource(with: .video, fileURL: out, options: options)
+                copy.creationDate = taken   // beside the original in the library; nil is now
             }
             message = "Saved to Photos"
         } catch {
@@ -532,13 +531,23 @@ private enum VideoRetouch: String, CaseIterable, Identifiable {
     case smooth = "Smooth", teeth = "Whiten teeth", eyes = "Brighten eyes", tone = "Even tone"
     var id: String { rawValue }
 
-    /// The value it changes on the selected face; Smooth has none, as it's for every face.
-    var value: WritableKeyPath<FaceShape, Float>? {
+    /// The value it changes on the selected face.
+    var value: WritableKeyPath<FaceShape, Float> {
         switch self {
-        case .smooth: return nil
+        case .smooth: return \.smooth
         case .teeth: return \.retouch.teeth
         case .eyes: return \.retouch.eyes
         case .tone: return \.retouch.tone
+        }
+    }
+
+    /// Its drawn icon, the same one the photo editor uses.
+    var icon: String {
+        switch self {
+        case .smooth: return "smooth"
+        case .teeth: return "part.teeth"
+        case .eyes: return "part.brighten"
+        case .tone: return "part.skin"
         }
     }
 

@@ -12,10 +12,16 @@ final class EditorRegressionTests: XCTestCase {
         return try XCTUnwrap(image.pngData())
     }
 
+    /// A face in the middle of the photo (the simulator finds none itself).
+    private let face = FaceGeometry(box: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), contour: [], leftEye: [], rightEye: [],
+                                    leftBrow: [], rightBrow: [], outerLips: [], nose: [])
+
     func testOpeningInSmoothTracksTheAutomaticEditAndSupportsUndoRedo() async throws {
         let model = EditorModel()
-        model.tool = .smooth
         await model.load(data: try photoData())
+        model.showFaces([face])
+        model.tool = .smooth
+        model.toolShown(.smooth)
 
         XCTAssertNil(model.error)
         XCTAssertEqual(model.smooth, model.smoothStart)
@@ -33,7 +39,10 @@ final class EditorRegressionTests: XCTestCase {
     func testEnteringSmoothAppliesTheDefaultOnlyOncePerPhoto() async throws {
         let model = EditorModel()
         await model.load(data: try photoData())
-        XCTAssertFalse(model.edited)
+        model.toolShown(.smooth)
+        XCTAssertEqual(model.smooth, 0)
+        XCTAssertFalse(model.edited, "Without a face there is nothing to smooth, so opening Smooth isn't an edit.")
+        model.showFaces([face])
 
         model.toolShown(.smooth)
         XCTAssertTrue(model.canUndo)

@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var picking = false
     @State private var pickerFilter = PHPickerFilter.images   // what the photo picker shows: photos, or videos
     @State private var pickerItem: PhotosPickerItem?
+    @State private var pickedTool: Tool?   // the tool picked on the home screen, used once a photo is picked for it
     @State private var showCamera = false
     @State private var showWelcome = false
     @State private var movie: PickedMovie?
@@ -67,6 +68,7 @@ struct ContentView: View {
                 return
             }
             canvasZoom.fit()
+            if let pickedTool { model.tool = pickedTool }
             Task {
                 if let data = try? await item.loadTransferable(type: Data.self) { await model.load(data: data) }
                 else { model.error = "This photo can't be opened. If it's in iCloud, open it in Photos so it downloads, then try again." }
@@ -120,7 +122,7 @@ struct ContentView: View {
 
     /// Opens the photo picker; a tool picked on the home screen is the one the photo opens in.
     private func openPhoto(_ tool: Tool?) {
-        if let tool { model.tool = tool }
+        pickedTool = tool
         pickerFilter = .images
         picking = true
     }
@@ -134,9 +136,9 @@ struct ContentView: View {
         return ScrollView(.vertical) {
             toolPanel
                 .padding(.horizontal, Space.l)
-                .padding(.top, [.face, .reshape, .retouch, .makeup, .body].contains(model.tool) ? Space.s : Space.m)
+                .padding(.top, [.face, .reshape, .retouch, .makeup, .body].contains(model.tool) ? Space.s - 2 : Space.m)
                 .padding(.bottom, Space.m)
-                .frame(maxWidth: .infinity, minHeight: 184, alignment: .center)
+                .frame(maxWidth: .infinity, minHeight: 184, alignment: [.heal, .blur].contains(model.tool) ? .top : .center)   // their tabs stay put
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
         }
         .scrollDisabled(fits)
@@ -176,12 +178,12 @@ struct ContentView: View {
                 Button {
                     if model.edited { confirmClose = true } else { closePhoto() }
                 } label: {
-                    Image(systemName: "xmark")
+                    StudioIcon("close", size: 22)
                 }
                 .buttonStyle(PhotoEditorTopBarButtonStyle(neutral: true))
                 .disabled(model.busy != nil)
                 .accessibilityLabel("Close photo")
-                .accessibilityShowsLargeContentViewer { Label("Close photo", systemImage: "xmark") }
+                .accessibilityShowsLargeContentViewer { StudioLabel.held("Close photo", icon: "close") }
                 .accessibilitySortPriority(3)
 
                 Spacer(minLength: 0)
@@ -194,30 +196,30 @@ struct ContentView: View {
                 .buttonStyle(PhotoEditorTopBarButtonStyle(primary: true))
                 .disabled(model.busy != nil)
                 .accessibilityHint("Saves a copy to Photos")
-                .accessibilityShowsLargeContentViewer { Label("Save", systemImage: "square.and.arrow.down") }
+                .accessibilityShowsLargeContentViewer { StudioLabel.held("Save", icon: "save") }
             }
 
             HStack(spacing: 4) {
                 Button {
                     Task { await model.undo() }
                 } label: {
-                    Image(systemName: "arrow.uturn.backward")
+                    StudioIcon("undo", size: 22)
                 }
                 .buttonStyle(PhotoEditorTopBarButtonStyle())
                 .disabled(!model.canUndo || model.busy != nil)
                 .accessibilityLabel("Undo")
-                .accessibilityShowsLargeContentViewer { Label("Undo", systemImage: "arrow.uturn.backward") }
+                .accessibilityShowsLargeContentViewer { StudioLabel.held("Undo", icon: "undo") }
                 .accessibilitySortPriority(2)
 
                 Button {
                     Task { await model.redo() }
                 } label: {
-                    Image(systemName: "arrow.uturn.forward")
+                    StudioIcon("redo", size: 22)
                 }
                 .buttonStyle(PhotoEditorTopBarButtonStyle())
                 .disabled(!model.canRedo || model.busy != nil)
                 .accessibilityLabel("Redo")
-                .accessibilityShowsLargeContentViewer { Label("Redo", systemImage: "arrow.uturn.forward") }
+                .accessibilityShowsLargeContentViewer { StudioLabel.held("Redo", icon: "redo") }
                 .accessibilitySortPriority(1)
             }
         }
@@ -247,7 +249,7 @@ struct ContentView: View {
                             if model.blurTint, !comparing, let sel = model.blurOverlay {
                                 Image(uiImage: sel).resizable().scaledToFit().allowsHitTesting(false)
                             }
-                            if model.tool == .face || model.tool == .reshape || ([.retouch, .makeup].contains(model.tool) && model.faceCount > 1), model.display != nil {
+                            if model.tool == .face || model.tool == .reshape || ([.smooth, .retouch, .makeup].contains(model.tool) && model.faceCount > 1), model.display != nil {
                                 FaceGuides(model: model, zoom: zoom)
                                     .opacity(sliding || touching || comparing || model.busy != nil ? 0.3 : 1)  // dim, don't hide, while adjusting
                                     .animation(.easeInOut(duration: sliding || touching ? 0.15 : 0.35), value: sliding || touching || comparing)
@@ -313,7 +315,7 @@ struct ContentView: View {
                             model.paint(to: p, erase: model.healMode == .erase, finished: true)
                         }
                     case .blur where model.blurMode.paints: model.paintBlur(to: p, finished: true)
-                    case .face, .reshape, .retouch, .makeup: model.selectFace(at: p)
+                    case .face, .reshape, .smooth, .retouch, .makeup: model.selectFace(at: p)
                     default: break
                     }
                 }
@@ -415,6 +417,13 @@ struct ContentView: View {
                     })
                 .gesture(PinchRecognizer { state, centre, scale in twoFingerEvent(0, state, centre, scale, view: geo.size) })
                 .gesture(TwoFingerPanRecognizer { state, centre, _ in twoFingerEvent(1, state, centre, nil, view: geo.size) })
+                .onChange(of: shownSize) { old, new in
+                    // A crop or turn gives the picture another shape: start from the whole of it, so it can't be left
+                    // outside the canvas. Enhance only makes it larger, and the place zoomed to stays.
+                    if abs(old.width * new.height - new.width * old.height) > 0.01 * old.width * new.height { canvasZoom.fit() }
+                }
+                .onChange(of: cropOn) { _, on in if on { canvasZoom.fit() } }   // so the whole frame is in view
+                .onChange(of: geo.size) { _, view in canvasZoom.settle(view: view, picture: shownSize) }
                 // On top of the photo's gestures, so a tap on these never lands on the photo.
                 canvasControls
                 DelayedPresence(value: model.busy) { BusyBadge(text: $0) }
@@ -422,14 +431,13 @@ struct ContentView: View {
             }
         }
         .clipped()
-        .toast(model.info, id: model.infoID) { $0 == "Saved to Photos" ? "checkmark.circle.fill" : nil }
+        .toast(model.info, id: model.infoID) { $0 == "Saved to Photos" ? "done.round" : nil }
     }
 
     /// Soft controls stay over the canvas: hold Compare at left, tap the zoom at right to fit.
     private var canvasControls: some View {
         HStack(alignment: .bottom) {
-            Image(systemName: "square.split.2x1")
-                .font(.system(size: 20))
+            StudioIcon("compare", size: 24, selected: comparing)
                 .foregroundStyle(comparing ? Color.accentText : Color.primary)
                 .frame(width: 44, height: 44)
                 .background(CanvasControlBackground(active: comparing))
@@ -440,7 +448,7 @@ struct ContentView: View {
                 .accessibilityHint("Hold to see the original. With VoiceOver or a keyboard, activate to switch.")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { comparing.toggle() }   // a hold has no keyboard or VoiceOver equivalent
-                .accessibilityShowsLargeContentViewer { Label("Compare", systemImage: "square.split.2x1") }
+                .accessibilityShowsLargeContentViewer { StudioLabel.held("Compare", icon: "compare") }
                 .opacity(model.busy == nil && !cropOn ? 1 : 0)   // in Crop the frame's corner is there
                 .allowsHitTesting(!cropOn)
                 .accessibilityHidden(model.busy != nil || cropOn)   // hidden on screen, so hidden from VoiceOver too
@@ -534,10 +542,8 @@ struct ContentView: View {
         return Button {
             model.tool = t
         } label: {
-            VStack(spacing: 4) {
-                Image(systemName: t.icon)
-                    .font(.title3)
-                    .frame(height: 24)
+            VStack(spacing: 3) {
+                StudioIcon(t.icon, size: 26, selected: on)
                     .overlay(alignment: .topTrailing) {
                         if changed && !on {
                             Circle().fill(.secondary).frame(width: 6, height: 6).offset(x: 6, y: -2)
@@ -554,7 +560,7 @@ struct ContentView: View {
             .frame(height: 58)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.accentColor.opacity(on ? 0.12 : 0))
+                    .fill(on ? Color.brandSoft : .clear)
             }
             .overlay(alignment: .bottom) {
                 if on {
@@ -570,14 +576,14 @@ struct ContentView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(t.rawValue + (changed ? ", changed" : ""))
         .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityShowsLargeContentViewer { Label(t.rawValue, systemImage: t.icon) }   // the editor caps text size
+        .accessibilityShowsLargeContentViewer { StudioLabel.held(t.rawValue, icon: t.icon) }   // the editor caps text size
     }
 
     /// Whether a tool has changed the photo (for the dot in the tool bar). Face and Warp count the selected face.
     private func toolChanged(_ t: Tool) -> Bool {
         switch t {
         case .enhance: return model.enhanceOn
-        case .smooth: return model.smooth > 0.001
+        case .smooth: return model.smoothMoved
         case .retouch: return model.retouchMoved
         case .makeup: return model.makeupMoved
         case .blur: return model.blur > 0.001 || model.background != .off
@@ -595,7 +601,7 @@ struct ContentView: View {
             case .enhance:
                 if model.enhanceOn {
                     HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
+                        StudioIcon("done.round", size: 24, selected: true).foregroundStyle(Color.accentColor)
                         Text("Enhanced").font(.headline)
                         Spacer()
                         PanelTextButton(title: "Turn off") { Task { await model.runEnhance() } }
@@ -609,14 +615,13 @@ struct ContentView: View {
                         model.enhanceStrength = model.enhanceStrengthDefault
                         Task { await model.applyEnhanceStrength() }
                     }
-                    HintText("Fades between your photo and the enhanced one. Faces stay as they are.")
                 } else {
                     HintText("Sharpens detail and cleans up noise from the photo's own pixels, up to 4× for small photos. Faces stay as they are.")
                         .padding(.top, 2)
                     Button { Task { await model.runEnhance() } } label: {
-                        Label("Enhance photo", systemImage: "sparkles").frame(maxWidth: .infinity)
+                        StudioLabel("Enhance photo", icon: "enhance").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .brandButton()
                     .controlSize(.large)
                     .disabled(model.busy != nil)
                 }
@@ -649,16 +654,18 @@ struct ContentView: View {
                             .disabled(model.blurEdits.isEmpty || model.busy != nil)
                     }
                 }
-                if model.blurPanel == .remove {
+                if model.blurPanel == .blur {
+                    if let blurNote { HintText(blurNote) }
+                } else if !model.blurMode.paints || model.personMatte == nil {
                     removeBackgroundGuidance
-                } else {
-                    HintText(blurCaption)
                 }
             case .heal:
+                ModeTabs(items: HealMode.allCases, selection: $model.healMode)
+                    .frame(minHeight: FaceControlLayout.rowHeight)
                 if model.healMode == .spot {
-                    healSpotPanel
+                    brushParameter("Brush size", value: $model.brush, range: 0.004...0.08, reset: 0.025,
+                                   hint: "Changes how big a spot each tap removes. Spots already removed stay removed.")
                 } else {
-                    ModeTabs(items: HealMode.allCases, selection: $model.healMode)
                     if model.healMode != .people {
                         sliderRow("Brush size", value: $model.brush, range: 0.004...0.08, reset: 0.025, undoable: false)
                     }
@@ -667,11 +674,11 @@ struct ContentView: View {
                             PanelTextButton(title: "Add shadow") { Task { await model.addShadow() } }
                             PanelTextButton(title: "Clear") { model.clearSelection() }
                             Spacer()
-                            PanelTextButton(title: "Remove", icon: "wand.and.stars", prominent: true) { Task { await model.removeSelection() } }
+                            PanelTextButton(title: "Remove", icon: "remove", prominent: true) { Task { await model.removeSelection() } }
                         }
                         .disabled(!model.hasSelection || model.busy != nil)
                     }
-                    HintText(healCaption)
+                    if model.healMode == .people { HintText(peopleHint) }
                 }
             case .face:
                 facePanel
@@ -748,6 +755,11 @@ struct ContentView: View {
     /// The working slider behind the picked Face subtab.
     private var feature: FaceFeature? { area.feature(subtabs[area] ?? area.subtabs[0]) }
 
+    /// Which of several faces the sliders change, for VoiceOver; the lines on the photo show it.
+    private var whichFace: String? {
+        model.faceCount > 1 ? "Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount). Tap another face to switch." : nil
+    }
+
     private var facePanel: some View {
         FacePanel(area: $area, subtabs: $subtabs,
                   value: { f in Binding(get: { model[keyPath: f.value] }, set: { model[keyPath: f.value] = $0 }) },
@@ -755,7 +767,7 @@ struct ContentView: View {
                   busy: model.busy != nil,
                   unavailable: { model.faceCount == 0 ? "No face found in this photo"
                       : $0.needsMesh && !model.selectedHasMesh ? "Couldn't map this face closely enough for \($0.title). Try a sharper photo with the face towards the camera" : nil },
-                  whichFace: model.faceCount > 1 ? "Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch" : nil,
+                  whichFace: whichFace,
                   canResetAll: model.faceSlidersMoved, resetAll: model.resetFaceSliders,
                   editing: { sliding = $0; model.sliderEditing($0) }) {
             positionRow
@@ -786,27 +798,13 @@ struct ContentView: View {
     /// Stacked brush settings reuse Face's controls without adding image undo steps.
     private var warpPanel: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
-            warpParameter("Brush size", value: $model.reshapeSize, range: 0.08...0.5, reset: 0.22,
-                          hint: "Changes the area pushed by each drag. Smaller affects less of the face; larger affects more.")
-            warpParameter("Strength", value: $model.reshapeStrength, range: 0.1...1, reset: 1,
-                          hint: "Changes how far the face moves with your drag. Lower is gentler; higher is stronger.")
+            brushParameter("Brush size", value: $model.reshapeSize, range: 0.08...0.5, reset: 0.22,
+                           hint: "Changes the area pushed by each drag. Smaller affects less of the face; larger affects more.")
+            brushParameter("Strength", value: $model.reshapeStrength, range: 0.1...1, reset: 1,
+                           hint: "Changes how far the face moves with your drag. Lower is gentler; higher is stronger.")
 
             FooterStack {
-                VStack(alignment: .leading, spacing: 0) {
-                    if model.busy != nil {
-                        HintText("Available after processing.\nYour settings are kept.")
-                    } else {
-                        HintText(model.faceCount == 0
-                                 ? "No face found in this photo.\nPan off-face · Pinch zoom."
-                                 : "Drag a face to push.\nPan off-face · Pinch zoom.")
-                        if model.faceCount > 1 {
-                            Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
-                                .font(.caption2).foregroundStyle(Color.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                FooterNote(text: model.busy == nil && model.faceCount == 0 ? "No face found in this photo" : nil)
 
                 PanelTextButton(title: "Reset face") { model.resetReshape() }
                     .disabled(!model.selectedHasPushes || model.busy != nil)
@@ -817,8 +815,9 @@ struct ContentView: View {
         }
     }
 
-    private func warpParameter(_ title: String, value: Binding<Float>, range: ClosedRange<Float>,
-                               reset: Float, hint: String) -> some View {
+    /// A brush setting with its value and reset beside it. Changing one is no undo step.
+    private func brushParameter(_ title: String, value: Binding<Float>, range: ClosedRange<Float>,
+                                reset: Float, hint: String) -> some View {
         let edited = abs(value.wrappedValue - reset) > 0.001
         let unavailable = model.busy != nil
         let span = max(0.0001, range.upperBound - range.lowerBound)
@@ -854,81 +853,11 @@ struct ContentView: View {
         }
     }
 
-    /// Spot uses Face's controls, with brush Reset directly below its value and no image undo step.
-    private var healSpotPanel: some View {
-        let range: ClosedRange<Float> = 0.004...0.08
-        let reset: Float = 0.025
-        let unavailable = model.busy != nil
-        let edited = abs(model.brush - reset) >= 0.001
-        let valueLabel = String(Int(((model.brush - range.lowerBound) / (range.upperBound - range.lowerBound) * 100).rounded()))
-
-        return VStack(alignment: .leading, spacing: 0) {
-            ModeTabs(items: HealMode.allCases, selection: $model.healMode)
-                .frame(minHeight: FaceControlLayout.rowHeight)
-
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Brush size")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(unavailable ? Color(.tertiaryLabel) : Color.primary)
-                    .frame(minHeight: 20, alignment: .leading)
-                    .accessibilityHidden(true)
-
-                HStack(spacing: Space.s) {
-                    ValueSlider(value: $model.brush, range: range, reset: reset, editing: { editing in
-                        sliding = editing
-                        brushRing = editing
-                    }, showsValue: false)
-                    .disabled(unavailable)
-                    .accessibilityLabel("Brush size")
-                    .accessibilityValue(valueLabel + (edited ? "" : ", default"))
-                    .accessibilityHint("Left: smaller. Right: larger. Default is 28. Tap a spot to remove it. Pinch to zoom.")
-
-                    AdjustmentValueBadge(label: valueLabel, edited: edited, unavailable: unavailable)
-                }
-                .frame(minHeight: FaceControlLayout.rowHeight)
-
-                HStack(alignment: .top, spacing: Space.s) {
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        HStack(spacing: Space.xs) {
-                            Text("Smaller")
-                            Spacer(minLength: Space.xs)
-                            Text("Larger")
-                        }
-                        .font(.footnote)
-                        .foregroundStyle(Color.textSecondary)
-                        .frame(minHeight: 18)
-                        .opacity(unavailable ? 0 : 1)
-                        .accessibilityHidden(true)
-
-                        HintText(unavailable ? "Available when processing finishes." : "Tap a spot to remove it. Pinch to zoom.")
-                            .frame(minHeight: 18, alignment: .leading)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    AdjustmentResetControl(label: "Reset brush size",
-                                           disabled: abs(model.brush - reset) < 0.001 || unavailable,
-                                           hint: "Returns brush size to 28. Spots already removed stay removed.") {
-                        model.brush = reset
-                    }
-                    .frame(minWidth: FaceControlLayout.valueWidth)
-                }
-                .frame(minHeight: FaceControlLayout.rowHeight, alignment: .top)
-                .padding(.top, Space.xs)
-            }
-            .padding(.top, Space.xs)
-        }
+    /// People has no slider; its photo does nothing until someone is tapped.
+    private var peopleHint: String {
+        model.hasSelection ? "Tap another person to add them, or tap the outline to remove" : "Tap a person to outline them; tap again to remove"
     }
 
-    private var healCaption: String {
-        switch model.healMode {
-        case .spot: return "Tap a spot to remove it. Pinch to zoom in on small spots."
-        case .people: return model.hasSelection ? "Tap another person to add them, or tap the outline to remove" : "Tap a person to outline them; tap again to remove"
-        case .brush: return "Paint over anything to remove. Two fingers move and zoom."
-        case .erase: return "Paint to take parts out of the selection"
-        }
-    }
-
-    // MARK: Body
 
     /// One rail of options and Face's focused slider row. The sliders change every person found.
     private var bodyPanel: some View {
@@ -949,7 +878,7 @@ struct ContentView: View {
             FaceNavigationRail {
                 HStack(spacing: Space.xs) {
                     ForEach(BodyOption.allCases) { o in
-                        FaceNavigationButton(title: o.rawValue, selected: o == bodyOption, edited: abs(model[keyPath: o.value]) > 0.001, category: true) {
+                        FaceNavigationButton(title: o.rawValue, icon: "body." + o.rawValue.lowercased(), selected: o == bodyOption, edited: abs(model[keyPath: o.value]) > 0.001, category: true) {
                             bodyOption = o
                         }
                     }
@@ -983,38 +912,13 @@ struct ContentView: View {
                 }
                 .frame(minHeight: FaceControlLayout.rowHeight)
 
-                FooterStack {
-                    Group {
-                        if model.busy != nil {
-                            HintText("Available when processing finishes")
-                        } else if noBody {
-                            HintText("No person found in this photo")
-                        } else if let missingPart {
-                            HintText(missingPart)
-                        } else if f == .taller && room < 0.3 {
-                            HintText("Needs some floor below the feet to stretch into")
-                        } else {
-                            HStack(alignment: .top, spacing: Space.xs) {
-                                Text(f.directions.negative)
-                                Spacer(minLength: Space.xs)
-                                Text(f.directions.positive).multilineTextAlignment(.trailing)
-                            }
-                            .font(.footnote).foregroundStyle(Color.textSecondary)
-                            .accessibilityHidden(true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    PanelTextButton(title: "Reset all") {
-                        model.sliderEditing(true)
-                        model.bodyWaist = 0; model.bodyLegs = 0; model.bodyTaller = 0
-                        model.sliderEditing(false)
-                    }
-                    .disabled(model.bodyShape.isOff || model.busy != nil)
-                    .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : FaceControlLayout.accessoryWidth, alignment: .trailing)
-                    .accessibilityHint("Returns waist, legs and height to the original")
-                }
-                .frame(minHeight: FaceControlLayout.footerHeight)
+                PanelFooter(canResetAll: !model.bodyShape.isOff && model.busy == nil, resetAll: {
+                    model.sliderEditing(true)
+                    model.bodyWaist = 0; model.bodyLegs = 0; model.bodyTaller = 0
+                    model.sliderEditing(false)
+                }, note: model.busy != nil ? nil : noBody ? "No person found in this photo" : missingPart
+                    ?? (f == .taller && room < 0.3 ? "Needs some floor below the feet to stretch into" : nil),
+                            resetHint: "Returns waist, legs and height to the original")
             }
         }
     }
@@ -1031,7 +935,7 @@ struct ContentView: View {
                 FaceNavigationRail {
                     HStack(spacing: Space.xs) {
                         ForEach(areas) { a in
-                            FaceNavigationButton(title: a.rawValue, selected: a == area, edited: retouchChanged(a), category: true) {
+                            FaceNavigationButton(title: a.rawValue, icon: a.icon, selected: a == area, edited: retouchChanged(a), category: true) {
                                 withMovement { shown.wrappedValue = a }
                             }
                             .id(a)
@@ -1096,7 +1000,7 @@ struct ContentView: View {
                 .disabled(unavailable)
                 .accessibilityLabel("\(category.rawValue), \(f.title)")
                 .accessibilityValue(valueLabel + (edited ? "" : ", neutral"))
-                .accessibilityHint(f.explanation + " Left: \(f.directions.negative). Right: \(f.directions.positive).")
+                .accessibilityHint((f == .hair ? "" : whichFace.map { $0 + " " } ?? "") + f.explanation + " Left: \(f.directions.negative). Right: \(f.directions.positive).")
 
                 AdjustmentValueBadge(label: valueLabel, edited: edited, unavailable: unavailable)
 
@@ -1109,42 +1013,18 @@ struct ContentView: View {
             }
             .frame(minHeight: FaceControlLayout.rowHeight)
 
-            FooterStack {
-                Group {
-                    if model.busy != nil {
-                        HintText("Available when processing finishes")
-                    } else if f == .hair && model.findingHair {
-                        HintText("Finding the hair…")
-                    } else if f == .hair && model.hairFound == false {
-                        HintText("No hair found in this photo")
-                    } else if f != .hair && model.faceCount == 0 {
-                        HintText("No face found in this photo")
-                    } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            HStack(alignment: .top, spacing: Space.xs) {
-                                Text(f.directions.negative)
-                                Spacer(minLength: Space.xs)
-                                Text(f.directions.positive).multilineTextAlignment(.trailing)
-                            }
-                            .font(.footnote).foregroundStyle(Color.textSecondary)
-                            .accessibilityHidden(true)
-                            if model.faceCount > 1 && f != .hair {
-                                Text("Face \((model.selectedFace ?? 0) + 1) of \(model.faceCount) · tap another face to switch")
-                                    .font(.caption2).foregroundStyle(Color.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                PanelTextButton(title: "Reset all") { if makeup { model.resetMakeup() } else { model.resetRetouch() } }
-                    .disabled(!(makeup ? model.makeupMoved : model.retouchMoved) || model.busy != nil)
-                    .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : FaceControlLayout.accessoryWidth, alignment: .trailing)
-                    .accessibilityHint(makeup ? "Takes all the makeup off this face" : "Returns every Retouch adjustment on this face, and the hair colour, to zero")
-            }
-            .frame(minHeight: FaceControlLayout.footerHeight)
+            PanelFooter(canResetAll: (makeup ? model.makeupMoved : model.retouchMoved) && model.busy == nil,
+                        resetAll: { if makeup { model.resetMakeup() } else { model.resetRetouch() } },
+                        note: retouchNote(f),
+                        resetHint: makeup ? "Takes all the makeup off this face" : "Returns every Retouch adjustment on this face, and the hair colour, to zero")
         }
+    }
+
+    /// Why a Retouch or Makeup slider does nothing on this photo.
+    private func retouchNote(_ f: RetouchFeature) -> String? {
+        if model.busy != nil { return nil }
+        if f == .hair { return model.findingHair ? "Finding the hair…" : model.hairFound == false ? "No hair found in this photo" : nil }
+        return model.faceCount == 0 ? "No face found in this photo" : nil
     }
 
     /// Labeled swatches change only Remove's presentation; the model keeps its existing undo boundary.
@@ -1189,15 +1069,13 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, minHeight: 68)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.accentColor.opacity(selected ? 0.12 : 0))
+                    .fill(selected ? Color.brandSoft : .clear)
             }
             .overlay(alignment: .topTrailing) {
                 if selected {
-                    Circle().fill(Color.accentColor)
+                    Circle().fill(Color.brand)
                         .overlay {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 9, weight: .bold))
-                                .foregroundStyle(.white)
+                            StudioIcon("done.small", size: 9).foregroundStyle(Color.onBrand)
                         }
                         .overlay { Circle().stroke(Color(.systemBackground), lineWidth: 2) }
                         .frame(width: 16, height: 16)
@@ -1218,8 +1096,7 @@ struct ContentView: View {
         case .off:
             Color(.secondarySystemBackground)
                 .overlay {
-                    Image(systemName: "nosign")
-                        .font(.system(size: 18))
+                    StudioIcon("none", size: 20)
                         .foregroundStyle(Color.textSecondary)
                 }
         case .clear:
@@ -1276,27 +1153,20 @@ struct ContentView: View {
         guard let matte = model.personMatte else {
             return model.findingPeople ? "Detecting people…" : "People haven't been detected yet."
         }
-        // Keep the existing Brush/Erase guidance while correcting the mask.
-        if model.blurMode.paints { return blurCaption }
         if !matte.hasPerson { return "No person found. Use Brush to paint what to keep." }
         if model.background == .off { return "Background removal is off." }
         return "Ready. Everyone found is kept."
     }
 
-    private var blurCaption: String {
-        switch model.blurMode {
-        case .brush: return "Paint parts that should stay sharp"
-        case .erase: return "Paint parts that should be blurred"
-        case .view: break
-        }
-        if model.blurPanel == .blur, model.background != .off { return "Remove background is on; set it to Off to blur instead" }
-        if model.blurPanel == .remove, model.personMatte?.hasPerson == false { return "No person found. Use Brush to paint what to keep" }
-        if model.blurPanel == .remove, model.background == .clear { return "Saves as a see-through PNG" }
-        guard let m = model.personMatte else { return model.findingPeople ? "Finding people…" : "Blurs what's behind the people" }
-        return m.hasPerson ? "Everyone found stays sharp" : "No person found, so the whole photo is blurred"
+    /// Why Blur can't do what it says on this photo.
+    private var blurNote: String? {
+        if model.background != .off { return "Remove background is on; set it to Off to blur instead" }
+        guard let m = model.personMatte else { return model.findingPeople ? "Finding people…" : nil }
+        return m.hasPerson ? nil : "No person found, so the whole photo is blurred"
     }
 
-    /// Smooth's Quiet row: a fixed value badge and reset above a full-width system slider.
+    /// Smooth's Quiet row: a fixed value badge and reset above a full-width system slider. It shows the selected face's
+    /// value; with several faces, the lines on the photo show which one and a tap on another face picks it.
     private var smoothPanel: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             HStack(spacing: Space.s) {
@@ -1311,7 +1181,7 @@ struct ContentView: View {
                     .frame(minWidth: 44, minHeight: 32)
                     .background {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.accentColor.opacity(model.busy == nil && model.smooth >= 0.001 ? 0.12 : 0))
+                            .fill(model.busy == nil && model.smooth >= 0.001 ? Color.brandSoft : .clear)
                     }
                     .accessibilityHidden(true)   // the slider announces its value
                 Button {
@@ -1319,7 +1189,7 @@ struct ContentView: View {
                     model.smooth = 0
                     model.sliderEditing(false)
                 } label: {
-                    Image(systemName: "arrow.counterclockwise")
+                    StudioIcon("reset", size: 21)
                 }
                 .buttonStyle(PhotoEditorTopBarButtonStyle())
                 .disabled(abs(model.smooth) < 0.001 || model.busy != nil)
@@ -1331,12 +1201,13 @@ struct ContentView: View {
                 sliding = editing
                 model.sliderEditing(editing)
             })
+            .tint(Color.brand)
             .frame(height: 44)
             .disabled(model.busy != nil)
             .accessibilityLabel("Smooth skin")
+            .accessibilityHint(whichFace ?? "")
 
-            HintText(model.busy != nil ? "Available when processing finishes" :
-                     model.faceCount == 0 ? "No face found in this photo" : "Edges, eyes and lips stay sharp")
+            if model.busy == nil, model.faceCount == 0 { HintText("No face found in this photo") }
         }
     }
 
@@ -1375,16 +1246,16 @@ extension Tool {
 
     var icon: String {
         switch self {
-        case .enhance: return "sparkles"
-        case .smooth: return "drop"
-        case .retouch: return "wand.and.stars"
-        case .makeup: return "paintbrush.pointed"
-        case .blur: return "person.and.background.dotted"
-        case .heal: return "bandage"
-        case .face: return "face.smiling"
-        case .body: return "figure.stand"
-        case .reshape: return "hand.draw"
-        case .adjust: return "slider.horizontal.3"
+        case .enhance: return "enhance"
+        case .smooth: return "smooth"
+        case .retouch: return "retouch"
+        case .makeup: return "makeup"
+        case .blur: return "background"
+        case .heal: return "remove"
+        case .face: return "face"
+        case .body: return "body"
+        case .reshape: return "warp"
+        case .adjust: return "adjust"
         }
     }
 
@@ -1429,14 +1300,6 @@ private enum BodyOption: String, CaseIterable, Identifiable {
         }
     }
 
-    var directions: (negative: String, positive: String) {
-        switch self {
-        case .waist: return ("Wider", "Slimmer")
-        case .legs: return ("Fuller", "Slimmer")
-        case .taller: return ("Original", "Taller")
-        }
-    }
-
     var explanation: String {
         switch self {
         case .waist: return "Narrows or widens the waist of everyone found. Right is slimmer."
@@ -1451,6 +1314,7 @@ private enum RetouchArea: String, CaseIterable, Identifiable {
     case skin = "Skin", teeth = "Teeth", eyes = "Eyes", hair = "Hair"
     case lipstick = "Lipstick", blush = "Blush", eyeliner = "Eyeliner", eyebrows = "Eyebrows"
     var id: String { rawValue }
+    var icon: String { self == .eyes ? "part.brighten" : "part." + rawValue.lowercased() }
 
     /// The categories each tool shows.
     static let retouch: [RetouchArea] = [.skin, .teeth, .eyes, .hair]

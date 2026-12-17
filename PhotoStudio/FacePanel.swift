@@ -10,7 +10,7 @@ struct FacePanel<PositionRow: View>: View {
     let edited: (FaceFeature) -> Bool
     var busy = false
     var unavailable: (FaceFeature) -> String? = { _ in nil }   // why this slider can't be used now
-    var whichFace: String?                           // which of several faces the sliders change
+    var whichFace: String?                           // which of several faces the sliders change, for VoiceOver; the lines on the picture show it
     let canResetAll: Bool
     let resetAll: () -> Void
     let editing: (Bool) -> Void                      // brackets every change
@@ -38,7 +38,7 @@ struct FacePanel<PositionRow: View>: View {
             FaceNavigationRail {
                 HStack(spacing: Space.xs) {
                     ForEach(FaceArea.allCases) { a in
-                        FaceNavigationButton(title: a.rawValue, selected: a == area,
+                        FaceNavigationButton(title: a.rawValue, icon: a.icon, selected: a == area,
                                              edited: options(a).contains { a.feature($0).map(edited) ?? false }, category: true) {
                             withMovement { area = a }
                         }
@@ -79,27 +79,12 @@ struct FacePanel<PositionRow: View>: View {
             ? "Left: \(words.negative). Zero is neutral. Right: \(words.positive)."
             : "Negative: \(words.negative). Zero is neutral. Positive: \(words.positive)."
         return FocusedSlider(name: "\(area.rawValue), \(f.title)", resetLabel: "Reset \(area.rawValue) \(f.title)",
-                             hint: f.explanation + " " + range, value: value(f), range: f.range,
+                             hint: [whichFace, f.explanation, range].compactMap { $0 }.joined(separator: " "), value: value(f), range: f.range,
                              unavailable: busy || unavailable(f) != nil, editing: editing)
     }
 
     private func footer(_ f: FaceFeature) -> some View {
-        PanelFooter(canResetAll: canResetAll && !busy, resetAll: resetAll) {
-            if busy {
-                HintText("Available when processing finishes")
-            } else if let why = unavailable(f) {
-                HintText(why)
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    if f == .position { HintText(f.hint) } else { EndpointWords(f.directions) }
-                    if let whichFace {
-                        Text(whichFace)
-                            .font(.caption2).foregroundStyle(Color.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
+        PanelFooter(canResetAll: canResetAll && !busy, resetAll: resetAll, note: busy ? nil : unavailable(f))
     }
 }
 
@@ -117,6 +102,7 @@ extension FacePanel where PositionRow == EmptyView {
 /// Shared geometry for the approved Face, Warp and Spot controls. Reset targets use the top bar's 44 pt size.
 enum FaceControlLayout {
     static let rowHeight: CGFloat = 44
+    static let tileHeight: CGFloat = 46
     static let valueWidth: CGFloat = 44
     static let valueHeight: CGFloat = 32
     static let valueRadius: CGFloat = 10
@@ -161,42 +147,40 @@ struct FocusedSlider: View {
     }
 }
 
-/// What each end of a slider does, under its ends.
-struct EndpointWords: View {
-    let words: (negative: String, positive: String)
-    init(_ words: (negative: String, positive: String)) { self.words = words }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: Space.xs) {
-            Text(words.negative)
-            Spacer(minLength: Space.xs)
-            Text(words.positive).multilineTextAlignment(.trailing)
-        }
-        .font(.footnote).foregroundStyle(Color.textSecondary)
-        .accessibilityHidden(true)   // the slider's hint says it
-    }
-}
-
-/// A panel's last row: guidance beside Reset all.
-struct PanelFooter<Guidance: View>: View {
+/// A panel's last row: Reset all, and beside it why a slider can't be used, if it can't. Nothing else goes under a
+/// slider: what it does is in its name and, for VoiceOver, its hint.
+struct PanelFooter: View {
     let canResetAll: Bool
     let resetAll: () -> Void
-    @ViewBuilder var guidance: () -> Guidance
+    var note: String?
+    var resetHint = ""
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         FooterStack {
-            Group { guidance() }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            FooterNote(text: note)
             PanelTextButton(title: "Reset all", action: resetAll)
                 .disabled(!canResetAll)
                 .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : FaceControlLayout.accessoryWidth, alignment: .trailing)
+                .accessibilityHint(resetHint)
         }
         .frame(minHeight: FaceControlLayout.footerHeight)
     }
 }
 
-/// Footers (guidance beside Reset all) stack at the accessibility text sizes, where they can't share a row.
+/// The left side of a footer. It keeps its width when there's nothing to say, so the button stays at the right.
+struct FooterNote: View {
+    let text: String?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear.frame(height: 0)
+            if let text { HintText(text) }
+        }
+    }
+}
+
+/// Footers (a note beside Reset all) stack at the accessibility text sizes, where they can't share a row.
 struct FooterStack<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -223,7 +207,7 @@ struct AdjustmentValueBadge: View {
             .fixedSize()
             .background {
                 RoundedRectangle(cornerRadius: FaceControlLayout.valueRadius, style: .continuous)
-                    .fill(edited && !unavailable ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground))
+                    .fill(edited && !unavailable ? Color.brandSoft : Color(.secondarySystemBackground))
             }
             .accessibilityHidden(true)
     }
@@ -237,7 +221,7 @@ struct AdjustmentResetControl: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "arrow.counterclockwise")
+            StudioIcon("reset", size: 21)
         }
         .buttonStyle(PhotoEditorTopBarButtonStyle())
         .disabled(disabled)
@@ -259,7 +243,7 @@ struct PhotoEditorTopBarButtonStyle: ButtonStyle {
 
     private var foreground: Color {
         if !isEnabled { return Color(.tertiaryLabel) }
-        if primary { return .white }
+        if primary { return .onBrand }
         return neutral ? .secondary : .accentColor
     }
 
@@ -270,54 +254,91 @@ struct PhotoEditorTopBarButtonStyle: ButtonStyle {
             .frame(minWidth: primary ? 76 : 44, minHeight: 44)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(primary ? Color.accentColor.opacity(isEnabled ? 1 : 0.35) : Color(.secondarySystemBackground))
+                    .fill(primary ? Color.brand.opacity(isEnabled ? 1 : 0.35) : Color(.secondarySystemBackground))
             }
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
+/// A choice in a rail: a category is its icon over its name, like Adjust's tiles, and shares the rail's width with the
+/// others; an option is its name in a pill.
 struct FaceNavigationButton: View {
     let title: String
+    var icon: String?
     let selected: Bool
     let edited: Bool
     let category: Bool
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption2) private var iconSize: CGFloat = 24
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                Text(title)
-                    .font((category ? Font.subheadline : Font.footnote).weight(selected ? .semibold : .regular))
-                    .lineLimit(1).fixedSize()
-                if edited {
-                    Circle().fill(Color.secondary).frame(width: 6, height: 6)
-                        .accessibilityHidden(true)
-                }
-            }
-            .foregroundStyle(selected ? Color.accentText : Color.textSecondary)
-            .padding(.horizontal, Space.m)
-            .frame(minWidth: category ? 54 : 58)
-            .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
-            .frame(minHeight: 32)
-            .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.accentColor.opacity(selected ? 0.12 : 0))
-            }
-            .overlay(alignment: .bottom) {
-                if selected {
-                    Capsule().fill(Color.accentColor).frame(width: 14, height: 2)
-                        .padding(.bottom, 3)
-                }
-            }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            if let icon { tile(icon) } else { pill }
         }
         .buttonStyle(FaceNavigationButtonStyle())
         .accessibilityLabel(title)
         .accessibilityValue(edited ? "Edits applied" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func tile(_ icon: String) -> some View {
+        VStack(spacing: 2) {
+            StudioIcon(icon, size: iconSize, selected: selected)
+                .overlay(alignment: .topTrailing) {
+                    if edited {
+                        Circle().fill(Color.secondary).frame(width: 6, height: 6).offset(x: 6, y: -1)
+                            .accessibilityHidden(true)
+                    }
+                }
+            Text(title)
+                .font(.caption2.weight(selected ? .semibold : .regular))
+                .lineLimit(1).fixedSize()
+        }
+        .foregroundStyle(selected ? Color.accentText : Color.textSecondary)
+        .padding(.horizontal, Space.xs)
+        .padding(.bottom, 3)
+        .frame(minWidth: 56, maxWidth: .infinity, minHeight: FaceControlLayout.tileHeight)
+        .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(selected ? Color.brandSoft : .clear)
+        }
+        .overlay(alignment: .bottom) {
+            if selected {
+                Capsule().fill(Color.accentColor).frame(width: 14, height: 2).padding(.bottom, 2)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var pill: some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font((category ? Font.subheadline : Font.footnote).weight(selected ? .semibold : .regular))
+                .lineLimit(1).fixedSize()
+            if edited {
+                Circle().fill(Color.secondary).frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+            }
+        }
+        .foregroundStyle(selected ? Color.accentText : Color.textSecondary)
+        .padding(.horizontal, Space.m)
+        .frame(minWidth: category ? 54 : 58)
+        .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 6 : 0)
+        .frame(minHeight: 32)
+        .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(selected ? Color.brandSoft : .clear)
+        }
+        .overlay(alignment: .bottom) {
+            if selected {
+                Capsule().fill(Color.accentColor).frame(width: 14, height: 2)
+                    .padding(.bottom, 3)
+            }
+        }
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 }
 
@@ -337,12 +358,14 @@ struct FaceNavigationRail<Content: View>: View {
     }
 
     @State private var edges = Edges()
+    @State private var width: CGFloat = 0
     private let content: Content
 
     init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) { content }
+        ScrollView(.horizontal, showsIndicators: false) { content.frame(minWidth: width, alignment: .leading) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onScrollGeometryChange(for: Edges.self) { geometry in
                 Edges(leading: geometry.visibleRect.minX > 1,
                       trailing: geometry.visibleRect.maxX < geometry.contentSize.width - 1)
@@ -370,6 +393,7 @@ struct FaceNavigationRail<Content: View>: View {
 enum FaceArea: String, CaseIterable, Identifiable {
     case face = "Face", jaw = "Jaw", nose = "Nose", eyes = "Eyes", mouth = "Mouth", eyebrows = "Eyebrows"
     var id: String { rawValue }
+    var icon: String { "part." + rawValue.lowercased() }
 
     var features: [FaceFeature] {
         switch self {
@@ -511,46 +535,9 @@ enum FaceFeature: String, CaseIterable, Identifiable {
          .forehead].contains(self) ? -1...1 : 0...1
     }
 
-    var hint: String {
-        switch self {
-        case .size: return "Left smaller, right bigger"
-        case .width: return "Left narrower, right wider"
-        case .headHeight: return "Left shorter, right taller"
-        case .perspective: return "Left as if further away, right closer"
-        case .position: return "The head turns towards the oval"
-        case .smirk: return "Left lifts the left corner, right the right one"
-        case .slim: return "Left slimmer, right fuller"
-        case .eyes: return "Left smaller, right bigger"
-        case .eyeWidth: return "Left shorter, right longer, corner to corner"
-        case .eyeHeight: return "Left less open, right more open"
-        case .eyeTilt: return "Left outer corners down, right up"
-        case .eyeDistance: return "Left closer together, right further apart"
-        case .nose: return "Slims the bridge of the nose"
-        case .noseSize: return "Left smaller, right bigger"
-        case .noseWidth: return "Left narrower, right wider"
-        case .noseLift: return "Left tip down, right tip up"
-        case .noseTip: return "Left smaller tip, right bigger"
-        case .jaw: return "Left narrower, right wider"
-        case .chin: return "Left shorter, right longer"
-        case .jawSize: return "Left smaller, right bigger"
-        case .define: return "Tightens under the jaw and sharpens its corners"
-        case .jawLength: return "Left shorter, right longer"
-        case .lips: return "Left thinner, right fuller"
-        case .lipSize: return "Left smaller, right bigger"
-        case .lipWidth: return "Left narrower, right wider"
-        case .browThick: return "Left thinner, right thicker"
-        case .browLift: return "Left outer ends down, right up; inner ends stay"
-        case .browShape: return "Left flatter, right more arched"
-        case .browTilt: return "Left outer ends down, right up, turning about the middle"
-        case .browRaise: return "Left lower, right higher"
-        case .forehead: return "Left lower hairline, right higher"
-        default: return ""
-        }
-    }
-
     var needsMesh: Bool { ![.slim, .eyes].contains(self) }   // these two fall back to Apple Vision's landmarks
 
-    /// Short endpoint words. One-way adjustments describe the original photo at their leading edge.
+    /// What each end does, for VoiceOver. One-way adjustments start at the original photo.
     var directions: (negative: String, positive: String) {
         switch self {
         case .size, .eyes, .noseSize, .noseTip, .jawSize, .lipSize: return ("Smaller", "Larger")
@@ -574,7 +561,7 @@ enum FaceFeature: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Anatomical guidance is announced with the slider; the normal visible footer stays as compact endpoint words.
+    /// Anatomical guidance, announced with the slider and never shown.
     var explanation: String {
         switch self {
         case .size: return "Scales the whole head, including hair."

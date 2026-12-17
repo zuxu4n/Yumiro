@@ -7,7 +7,8 @@ enum Tool: String, CaseIterable, Identifiable {
 }
 
 /// Holds the photo and runs every tool on the device. Enhance and Heal change the working image.
-/// Smooth and Face shape are live sliders, rendered on a preview and again at full size on Save.
+/// Smooth and Face shape are live sliders, rendered on a preview and again at full size on Save. Like the Face, Retouch and
+/// Makeup sliders, Smooth shows the selected face's own value.
 @MainActor
 final class EditorModel: ObservableObject {
     @Published var display: UIImage?
@@ -18,7 +19,7 @@ final class EditorModel: ObservableObject {
     @Published var adjust = Adjustments()   // crop, turn, flip, light and colour; the crop and turn show only in the Adjust tool
     @Published var adjustTool: AdjustTool = .crop   // the tool picked inside Adjust; Crop shows the whole picture with its frame on top
     private var autoTone: AutoTone?   // Adjust › Auto's change for this photo, found from the preview when first needed
-    @Published var smooth: Float = 0
+    @Published var smooth: Float = 0        // Smooth skin on the selected face; every face has its own
     @Published var slim: Float = 0          // Jaw › Slim; every Face slider shows the selected face's values
     @Published var eyes: Float = 0
     @Published var eyeWidth: Float = 0
@@ -66,7 +67,9 @@ final class EditorModel: ObservableObject {
     @Published var hairShade: HairShade = .brown   // Retouch › Hair: the colour, and how far the hair goes to it
     @Published var hairAmount: Float = 0
     /// The hair on the photo (HairColor.side square, over the whole photo), found the first time Hair is used.
-    private(set) var hairMask: [UInt8]?
+    private(set) var hairMask: [UInt8]? { didSet { hairVersion &+= 1 } }
+    private var hairVersion = 0
+    private var hairStale = false   // part of the photo was removed or put back, so the hair is looked for again
     @Published private(set) var findingHair = false
     @Published private(set) var hairFound: Bool?   // nil until looked for
     @Published var bodyWaist: Float = 0     // Body: waist and legs -1...1, taller 0...1, on every person found
@@ -88,6 +91,10 @@ final class EditorModel: ObservableObject {
     @Published private(set) var infoID = 0
     /// Changed since it was opened or last saved, so closing it asks first.
     @Published private(set) var edited = false
+    private var details: PhotoDetails?   // when and with what the photo was taken, for the saved copy
+    private var edit = 0         // a number for the photo's current state; undo goes back to an earlier one
+    private var newestEdit = 0
+    private var savedEdit = 0    // the state that was opened or last saved
 
     private(set) var working: RGBAImage?     // full resolution, after Enhance/Heal
     private(set) var preview: RGBAImage? { didSet { sourceVersion &+= 1 } }   // long side <= previewSide, for live sliders
@@ -95,9 +102,9 @@ final class EditorModel: ObservableObject {
     private(set) var sourceVersion = 0       // changes with the preview photo or the faces, so cached renders aren't reused
     @Published private(set) var selectedFace: Int?   // the face the Face and Reshape tabs edit
     private var shapes: [FaceShape] = []             // Face tab values for each face, same order as `faces`
-    private var smoothed: (version: Int, smooth: Float, retouch: [FaceRetouch], hair: HairKey, image: RGBAImage)?  // the preview after Smooth and Retouch, reused while Blur or Face values move
-    private var blurred: (version: Int, smooth: Float, retouch: [FaceRetouch], hair: HairKey, blur: Float, edits: Int, cut: BackgroundChoice, image: RGBAImage)?  // and after Blur, reused while only Face values move
-    private var warped: (version: Int, smooth: Float, retouch: [FaceRetouch], hair: HairKey, blur: Float, edits: Int, cut: BackgroundChoice, shapes: [FaceShape], body: BodyShape, image: RGBAImage)?  // and after the Face warp, reused while only Adjust moves
+    private var smoothed: (version: Int, smooth: [Float], retouch: [FaceRetouch], hair: HairKey, image: RGBAImage)?  // the preview after Smooth and Retouch, reused while Blur or Face values move
+    private var blurred: (version: Int, smooth: [Float], retouch: [FaceRetouch], hair: HairKey, blur: Float, edits: Int, cut: BackgroundChoice, image: RGBAImage)?  // and after Blur, reused while only Face values move
+    private var warped: (version: Int, smooth: [Float], retouch: [FaceRetouch], hair: HairKey, blur: Float, edits: Int, cut: BackgroundChoice, shapes: [FaceShape], body: BodyShape, image: RGBAImage)?  // and after the Face warp, reused while only Adjust moves
     /// The people on the working photo, found when Blur is first needed and again only after Enhance or Heal change it.
     @Published var personMatte: PersonMatte? { didSet { sourceVersion &+= 1 } }
     @Published var blurMode: BlurMode = .view
@@ -127,8 +134,8 @@ final class EditorModel: ObservableObject {
     @Published var selectionOverlay: UIImage?
     @Published var hasSelection = false
     var selection: [UInt8] = []
-    var people: (version: Int, masks: [[UInt8]])?   // the person cutouts on the current preview
-    var peopleTask: Task<[[UInt8]], Never>?
+    var people: (version: Int, masks: [[UInt8]])?   // the person cutouts, and the `workingVersion` they were found on
+    var peopleTask: (version: Int, task: Task<[[UInt8]], Never>)?
     var largeWarmed = false                         // LaMa 1024 loads the first time People, Brush or Erase opens
     var brushStroke: CGPoint?                       // the last point of the brush stroke under way
     var lastOverlay: CFAbsoluteTime = 0
@@ -137,8 +144,8 @@ final class EditorModel: ObservableObject {
     @Published private(set) var canUndo = false
     @Published private(set) var canRedo = false
     private var sliderStart: UndoStep?  // the state when a slider drag began
-    private var reshape: (start: UndoStep, face: Int, base: [FacePush], anchor: CGPoint, r: CGFloat, strength: CGFloat, added: [FacePush],
-                          sliders: [WarpOp])?  // the Reshape drag under way, with the slider warp it's made under
+    private var reshape: (start: UndoStep, face: Int, base: [FacePush], path: [CGPoint], r: CGFloat, strength: CGFloat, added: [FacePush],
+                          sliders: [WarpOp], full: Bool)?  // the Reshape drag under way, with the slider warp it's made under
 
     let maxWorkingSide = 4032
     let previewSide = 1600
@@ -180,7 +187,11 @@ final class EditorModel: ObservableObject {
         return hits.min(by: { centreDistance(faces[$0], p) < centreDistance(faces[$1], p) })
     }
 
-    private func centreDistance(_ f: FaceGeometry, _ p: CGPoint) -> CGFloat { hypot(f.box.midX - p.x, f.box.midY - p.y) }
+    /// How far a normalised point is from the middle of a face, in widths of the photo.
+    private func centreDistance(_ f: FaceGeometry, _ p: CGPoint) -> CGFloat {
+        let tall = previewSize.width > 0 ? previewSize.height / previewSize.width : 1
+        return hypot(f.box.midX - p.x, (f.box.midY - p.y) * tall)
+    }
 
     /// Keeps the sliders' values as the selected face's own.
     private func storeShape() {
@@ -198,6 +209,7 @@ final class EditorModel: ObservableObject {
         v.jaw = jaw; v.chin = chin; v.jawSize = jawSize; v.define = define; v.jawLength = jawLength; v.lips = lips; v.lipSize = lipSize; v.lipWidth = lipWidth;
         v.browThick = browThick; v.browLift = browLift; v.browShape = browShape; v.browTilt = browTilt; v.browRaise = browRaise; v.smile = smile; v.smirk = smirk; v.forehead = forehead
         v.retouch = retouchValues
+        v.smooth = smooth
         return v
     }
 
@@ -210,6 +222,7 @@ final class EditorModel: ObservableObject {
         jaw = v.jaw; chin = v.chin; jawSize = v.jawSize; define = v.define; jawLength = v.jawLength; lips = v.lips; lipSize = v.lipSize; lipWidth = v.lipWidth;
         browThick = v.browThick; browLift = v.browLift; browShape = v.browShape; browTilt = v.browTilt; browRaise = v.browRaise; smile = v.smile; smirk = v.smirk; forehead = v.forehead
         showRetouch(v.retouch)
+        smooth = v.smooth
     }
 
     /// The Retouch and Makeup sliders as the selected face's values.
@@ -231,9 +244,10 @@ final class EditorModel: ObservableObject {
     /// Whether any Makeup slider is moved on the selected face.
     var makeupMoved: Bool { retouchValues.usesMakeup }
 
-    /// Picks the selected face's Eyeliner look (one undo step).
+    /// Picks the selected face's Eyeliner look (one undo step when it has eyeliner; at zero the photo doesn't change).
     func setLinerStyle(_ style: LinerStyle) {
         guard style != linerStyle else { return }
+        guard makeupLiner > 0.001 else { linerStyle = style; storeShape(); return }
         sliderEditing(true)
         linerStyle = style
         sliderEditing(false)
@@ -243,6 +257,7 @@ final class EditorModel: ObservableObject {
     /// Picks the hair colour (one undo step when the hair is already coloured).
     func setHairShade(_ shade: HairShade) {
         guard shade != hairShade else { return }
+        guard hairAmount > 0.001 else { hairShade = shade; return }
         sliderEditing(true)
         hairShade = shade
         sliderEditing(false)
@@ -267,6 +282,13 @@ final class EditorModel: ObservableObject {
     }
 
     /// Starts the Face tab on the biggest face, with every face's sliders at zero.
+    /// Starts the photo with the faces found in it.
+    func showFaces(_ found: [FaceGeometry]) {
+        faces = found
+        faceCount = found.count
+        resetFaces()
+    }
+
     private func resetFaces() {
         shapes = Array(repeating: FaceShape(), count: faces.count)
         selectedFace = faces.indices.max(by: { faces[$0].box.width < faces[$1].box.width })
@@ -307,16 +329,17 @@ final class EditorModel: ObservableObject {
         // Pushes go under the sliders, so a slider moved later carries them along. The slider warp is read once here.
         let noPushes = shapes.map { var s = $0; s.pushes = []; return s }
         let sliders = FaceAnalyzer.warpOps(faces: faces, shapes: noPushes, width: prev.width, height: prev.height)
-        reshape = (undoStep(.unchanged), i, shapes[i].pushes, point, r, CGFloat(reshapeStrength), [], sliders)
+        reshape = (undoStep(.unchanged), i, shapes[i].pushes, [point], r, CGFloat(reshapeStrength), [], sliders, false)
         return true
     }
 
-    /// Follows the finger (preview pixels). The path is cut into steps of under half the push radius, each pushing
-    /// the content from the previous step to the next, so a long or curved drag carries the face along without folding.
+    /// Follows the finger (preview pixels). The path is cut into short steps, each pushing the content from the previous
+    /// step to the next, so a long or curved drag carries the face along without folding. Going back the way it came
+    /// takes the last steps out again, so rubbing back and forth doesn't smear.
     func moveReshape(to point: CGPoint) {
         guard var d = reshape, let prev = preview, d.face < shapes.count else { return }
         let W = CGFloat(prev.width), H = CGFloat(prev.height)
-        let step = d.r * 0.45
+        let step = d.r * 0.15
         // Pushes this drag may add: the overall limit less every other push (on all faces, and this face's earlier drags).
         let room = FaceAnalyzer.maxPushes - shapes.reduce(0) { $0 + $1.pushes.count } + (shapes[d.face].pushes.count - d.base.count)
         // The finger moves over the photo as the sliders show it; each push is placed where that content sits
@@ -327,15 +350,28 @@ final class EditorModel: ObservableObject {
             return FacePush(x: sa.x / Float(W), y: sa.y / Float(H), r: Float(d.r / W),
                             dx: (sb.x - sa.x) * Float(d.strength / W), dy: (sb.y - sa.y) * Float(d.strength / W))
         }
-        while hypot(point.x - d.anchor.x, point.y - d.anchor.y) > step, d.added.count < room - 1 {
-            let len = hypot(point.x - d.anchor.x, point.y - d.anchor.y)
-            let next = CGPoint(x: d.anchor.x + (point.x - d.anchor.x) * step / len, y: d.anchor.y + (point.y - d.anchor.y) * step / len)
-            d.added.append(push(d.anchor, next))
-            d.anchor = next
+        while d.path.count > 1 {
+            let last = d.path[d.path.count - 1], before = d.path[d.path.count - 2]
+            let to = CGVector(dx: point.x - last.x, dy: point.y - last.y), back = CGVector(dx: before.x - last.x, dy: before.y - last.y)
+            guard to.dx * back.dx + to.dy * back.dy > 0.5 * hypot(to.dx, to.dy) * hypot(back.dx, back.dy) else { break }   // within 60°
+            d.path.removeLast()
+            d.added.removeLast()
         }
-        if d.added.count >= room - 1 { info = "Warp limit reached · undo or reset a face to push more" }
+        var last = d.path[d.path.count - 1]
+        while hypot(point.x - last.x, point.y - last.y) > step, d.added.count < room {
+            let len = hypot(point.x - last.x, point.y - last.y)
+            let next = CGPoint(x: last.x + (point.x - last.x) * step / len, y: last.y + (point.y - last.y) * step / len)
+            d.added.append(push(last, next))
+            d.path.append(next)
+            last = next
+        }
         // The rest of the way to the finger, redone on every move until it's a full step.
-        let tail = hypot(point.x - d.anchor.x, point.y - d.anchor.y) > 0.5 && d.added.count < room ? [push(d.anchor, point)] : []
+        let left = hypot(point.x - last.x, point.y - last.y)
+        let tail = left > 0.5 && d.added.count < room ? [push(last, point)] : []
+        if left > step, !d.full {   // said once a drag
+            d.full = true
+            info = "Warp limit reached · undo or reset a face to push more"
+        }
         reshape = d
         shapes[d.face].pushes = d.base + d.added + tail
         renderPreview()
@@ -529,14 +565,18 @@ final class EditorModel: ObservableObject {
             return
         }
         let decodeMs = (CFAbsoluteTimeGetCurrent() - td) * 1000
-        let (full, prev, found, ms) = await Task.detached(priority: .userInitiated) { () -> (RGBAImage, RGBAImage, [FaceGeometry], Double) in
+        let (full, prev, found, read, ms) = await Task.detached(priority: .userInitiated) { () -> (RGBAImage, RGBAImage, [FaceGeometry], PhotoDetails, Double) in
             let t0 = CFAbsoluteTimeGetCurrent()
             let full = RGBAImage(cgImage: cg)
             let prev = RGBAImage(cgImage: cg, maxSide: 1600)
             let found = FaceAnalyzer.detect(prev.cgImage())
-            return (full, prev, found, (CFAbsoluteTimeGetCurrent() - t0) * 1000)
+            return (full, prev, found, PhotoDetails(data), (CFAbsoluteTimeGetCurrent() - t0) * 1000)
         }.value
         working = full
+        details = read
+        let opened = ui.size.width * ui.scale * ui.size.height * ui.scale, kept = CGFloat(full.width * full.height)
+        let mp = { (n: CGFloat) in String(Int(n / 1_000_000)) }
+        info = kept > opened * 0.75 ? "" : "This is a \(mp(opened)) MP photo. It's edited and saved at \(mp(kept)) MP."
         workingVersion &+= 1
         personMatte = nil
         blur = 0
@@ -546,9 +586,7 @@ final class EditorModel: ObservableObject {
         removeOpened = false
         blurOverlay = nil
         preview = prev
-        faces = found
-        faceCount = found.count
-        resetFaces()
+        showFaces(found)
         original = prev.uiImage()
         display = original
         smooth = 0
@@ -557,16 +595,20 @@ final class EditorModel: ObservableObject {
         bodies = nil
         bodyWaist = 0; bodyLegs = 0; bodyTaller = 0
         hairMask = nil; hairFound = nil; hairAmount = 0; hairShade = .brown
+        hairStale = false
         smoothOpened = false
         enhanceOn = false
+        enhanceStrength = enhanceStrengthDefault
         unenhanced = nil
         enhancedFull = nil
         enhanceBase = nil
         healsSinceEnhance = []
+        people = nil
         clearSelection()
         history.clear()
         canUndo = false
         canRedo = false
+        savedEdit = edit
         edited = false
         toolShown(tool)
         record("Open + face landmarks", ms, peakMB: meter.stop(), extra: ["decode_ms": decodeMs])
@@ -603,13 +645,14 @@ final class EditorModel: ObservableObject {
         history.clear()
         canUndo = false
         canRedo = false
+        savedEdit = edit
         edited = false
     }
 
     // MARK: Where Smooth starts
 
-    /// The Smooth slider's starting value the first time the Smooth tool is shown on a photo ((picked in testing)).
-    /// Photos that never go into Smooth aren't smoothed.
+    /// Every face's Smooth value the first time the Smooth tool is shown on a photo (picked in testing). Photos that
+    /// never go into Smooth aren't smoothed.
     let smoothStart: Float = 0.3
     private var smoothOpened = false
 
@@ -617,11 +660,14 @@ final class EditorModel: ObservableObject {
         if t == .blur { findPeople() }
         if t == .body { findBodies() }
         updateBlurOverlay()
-        guard t == .smooth, !smoothOpened, hasImage else { return }
+        guard t == .smooth, !smoothOpened, hasImage, faceCount > 0 else { return }   // without a face there's nothing to smooth
         smoothOpened = true
-        if smooth < 0.001 {
+        storeShape()
+        if shapes.allSatisfy({ $0.smooth < 0.001 }) {
             pushUndo(undoStep(.unchanged))
+            for i in shapes.indices { shapes[i].smooth = smoothStart }
             smooth = smoothStart
+            renderPreview()
         }
     }
 
@@ -659,7 +705,7 @@ final class EditorModel: ObservableObject {
             enhanceOn = true
             await setWorking(shown)
         } catch {
-            self.error = "Couldn't save to Photos. Tap Save to try again. (\(error.localizedDescription))"
+            self.error = "Couldn't enhance this photo. It hasn't changed, so you can try again. (\(error.localizedDescription))"
         }
     }
 
@@ -688,7 +734,7 @@ final class EditorModel: ObservableObject {
             enhanceOn = false
             await setWorking(out)
         } catch {
-            self.error = error.localizedDescription
+            self.error = "Couldn't turn Enhance off. Try again. (\(error.localizedDescription))"
         }
     }
 
@@ -754,7 +800,9 @@ final class EditorModel: ObservableObject {
             pushUndo(before)
             await setWorking(out, redetectFaces: false)
         } catch {
-            self.error = error.localizedDescription
+            enhanceStrength = d.start
+            await setWorking(current, redetectFaces: false)
+            self.error = "Couldn't change Strength. Try again. (\(error.localizedDescription))"
         }
     }
 
@@ -782,9 +830,11 @@ final class EditorModel: ObservableObject {
             before.pixels = undo
             pushUndo(before)
             if enhanceOn { healsSinceEnhance.append(.spot(center: center, brush: brushFraction)) }
-            await setWorking(out, redetectFaces: false)
+            let w = CGFloat(prev.width), h = CGFloat(prev.height), reach = CGFloat(brushFraction) * w
+            forgetFaces { hypot(($0.x - center.x) * w, ($0.y - center.y) * h) <= reach }
+            await setWorking(out, redetectFaces: false, partChanged: true)
         } catch {
-            self.error = error.localizedDescription
+            self.error = "Couldn't remove that. Try again. (\(error.localizedDescription))"
         }
     }
 
@@ -794,8 +844,10 @@ final class EditorModel: ObservableObject {
         try HealEngine.healSpot(&img, center: center, brush: brush)
     }
 
-    /// `matte`: the people already found on `img` (Undo and Redo), so the cutout isn't made again.
-    func setWorking(_ img: RGBAImage, redetectFaces: Bool = true, matte: PersonMatte? = nil) async {
+    /// `matte`: the people already found on `img` (Undo and Redo), so the cutout isn't made again. `partChanged`: something
+    /// was removed or put back, so the hair and the bodies found before may be wrong. The old hair stays on screen until
+    /// the new is found.
+    func setWorking(_ img: RGBAImage, redetectFaces: Bool = true, matte: PersonMatte? = nil, partChanged: Bool = false) async {
         let prevSide = previewSide
         let detect = redetectFaces
         let (prev, found) = await Task.detached(priority: .userInitiated) { () -> (RGBAImage, [FaceGeometry]?) in
@@ -806,12 +858,48 @@ final class EditorModel: ObservableObject {
         workingVersion &+= 1
         personMatte = matte   // Enhance and Heal change the pixels; the cutout is made again when Blur needs it
         findPeopleIfNeeded()
+        let before = previewSize
         preview = prev
+        if partChanged {
+            bodies = nil
+            hairStale = hairMask != nil
+        }
+        if hasSelection, before != previewSize {   // Enhance on or off made the photo larger or smaller: the painted area goes with it
+            let sel = selection.count == Int(before.width * before.height) ? selection : []
+            setSelection(sel.isEmpty ? [] : MaskOps.resize(sel, w: Int(before.width), h: Int(before.height), to: prev.width, prev.height).map { $0 > 127 ? 255 : 0 })
+        }
         if let found {
             carryShapes(to: found)
             faceCount = found.count
         }
         renderPreview()
+    }
+
+    /// Something was taken out of the photo: forgets the faces it covered, with their edits, so nothing is drawn where
+    /// a person used to be. `inside` says whether a normalised point was in the part taken out. The undo step from
+    /// before it holds the faces, so Undo brings them back.
+    func forgetFaces(_ inside: (CGPoint) -> Bool) {
+        storeShape()
+        let keep = faces.indices.filter { i in
+            let b = faces[i].box
+            var hit = 0, all = 0
+            for y in 0..<9 {
+                for x in 0..<9 {
+                    let u = (CGFloat(x) + 0.5) / 4.5 - 1, v = (CGFloat(y) + 0.5) / 4.5 - 1   // points in the oval of the face
+                    guard u * u + v * v <= 1 else { continue }
+                    all += 1
+                    if inside(CGPoint(x: b.midX + u * b.width / 2, y: b.midY + v * b.height / 2)) { hit += 1 }
+                }
+            }
+            return hit * 2 <= all
+        }
+        guard keep.count < faces.count else { return }
+        let selected = selectedFace.flatMap { keep.firstIndex(of: $0) }
+        shapes = keep.map { shapes[$0] }
+        faces = keep.map { faces[$0] }
+        faceCount = faces.count
+        selectedFace = selected ?? faces.indices.max(by: { faces[$0].box.width < faces[$1].box.width })
+        showSliders(selectedFace.map { shapes[$0] } ?? FaceShape())
     }
 
     // MARK: Undo
@@ -820,15 +908,21 @@ final class EditorModel: ObservableObject {
         storeShape()
         return UndoStep(pixels: pixels, enhanceOn: enhanceOn, unenhanced: unenhanced, enhancedFull: enhancedFull, enhanceBase: enhanceBase,
                         enhanceStrength: enhanceStrength, healsSinceEnhance: healsSinceEnhance,
-                        faces: faces, shapes: shapes, selectedFace: selectedFace, smooth: smooth, blur: blur, personMatte: personMatte, blurEdits: blurEdits, background: background,
-                        adjust: adjust, body: bodyShape, hairShade: hairShade, hairAmount: hairAmount)
+                        faces: faces, shapes: shapes, selectedFace: selectedFace, blur: blur, personMatte: personMatte, blurEdits: blurEdits, background: background,
+                        adjust: adjust, body: bodyShape, hairShade: hairShade, hairAmount: hairAmount, edit: edit)
     }
 
     func pushUndo(_ step: UndoStep) {
         history.push(step)
-        edited = true
+        newestEdit += 1
+        showEdit(newestEdit)
         canUndo = history.canUndo
         canRedo = history.canRedo
+    }
+
+    private func showEdit(_ e: Int) {
+        edit = e
+        edited = edit != savedEdit
     }
 
     /// A slider drag is one undo step: the values from when the finger went down.
@@ -843,7 +937,7 @@ final class EditorModel: ObservableObject {
                 record("Slider drag: \(dragFrames.count) frames, \(Int(Double(dragFrames.count) / secs)) per second", secs * 1000)
             }
             storeShape()
-            if start.smooth != smooth || start.blur != blur || start.shapes != shapes || start.adjust != adjust || start.body != bodyShape
+            if start.blur != blur || start.shapes != shapes || start.adjust != adjust || start.body != bodyShape
                 || start.hairShade != hairShade || start.hairAmount != hairAmount { pushUndo(start) }
         }
     }
@@ -853,7 +947,7 @@ final class EditorModel: ObservableObject {
         guard busy == nil, working != nil, let step = history.pop() else { return }
         let back = await restore(step, label: "Undo")
         history.pushRedo(back)
-        edited = true
+        showEdit(step.edit)
         canUndo = history.canUndo
         canRedo = history.canRedo
     }
@@ -863,7 +957,7 @@ final class EditorModel: ObservableObject {
         guard busy == nil, working != nil, let step = history.popRedo() else { return }
         let back = await restore(step, label: "Redo")
         history.pushUndo(back)
-        edited = true
+        showEdit(step.edit)
         canUndo = history.canUndo
         canRedo = history.canRedo
     }
@@ -890,7 +984,6 @@ final class EditorModel: ObservableObject {
         shapes = step.shapes
         selectedFace = step.selectedFace
         showSliders(step.selectedFace.map { shapes[$0] } ?? FaceShape())
-        smooth = step.smooth
         blur = step.blur
         blurEdits = step.blurEdits
         background = step.background
@@ -915,7 +1008,7 @@ final class EditorModel: ObservableObject {
             defer { busy = nil }
             var img = current
             img.paste(old, x: x, y: y)
-            await setWorking(img, redetectFaces: false, matte: step.personMatte)
+            await setWorking(img, redetectFaces: false, matte: step.personMatte, partChanged: true)
         }
         record(label, (CFAbsoluteTimeGetCurrent() - t0) * 1000)
         return back
@@ -935,14 +1028,14 @@ final class EditorModel: ObservableObject {
         }
         rendering = true
         renderAgain = false
-        let smooth = self.smooth, shapes = self.shapes, faces = self.faces, version = sourceVersion
+        let shapes = self.shapes, faces = self.faces, version = sourceVersion, smooth = shapes.map(\.smooth)
         let body = bodyShape
         if !body.isOff, bodies == nil { findBodies() }
         let bodies = self.bodies ?? []
         let retouch = shapes.map(\.retouch)
-        if hairAmount > 0.001, hairMask == nil { findHair() }   // drawn with the hair once it's found
+        if hairAmount > 0.001, hairMask == nil || hairStale { findHair() }   // drawn with the hair once it's found
         let hair = hairMask.map { HairLook(mask: $0, shade: hairShade, amount: hairAmount) }
-        let hairKey = HairKey(shade: hairShade, amount: hair == nil ? 0 : hairAmount)
+        let hairKey = HairKey(shade: hairShade, amount: hair == nil ? 0 : hairAmount, version: hairVersion)
         let adjust = self.adjust, adjustShape = tool == .adjust, adjustCrop = adjustTool != .crop
         let autoTone = adjust.auto > 0.001 ? currentAutoTone() : nil
         if blur > 0.001 || background != .off, personMatte == nil { findPeople() }   // blurs once the people are found
@@ -955,10 +1048,10 @@ final class EditorModel: ObservableObject {
             let (base, withBlur, out, img, ms, peak) = await Task.detached(priority: .userInitiated) { () -> (RGBAImage, RGBAImage, RGBAImage, UIImage, Double, Double) in
                 let meter = MemoryMeter()
                 let t0 = CFAbsoluteTimeGetCurrent()
-                let base = cached ?? EditorModel.apply(prev, faces: faces, smooth: smooth, shapes: shapes, warp: false, hair: hair)
-                let withBlur = cachedBlur ?? EditorModel.apply(base, faces: faces, smooth: 0, shapes: shapes, retouch: false,
+                let base = cached ?? EditorModel.apply(prev, faces: faces, shapes: shapes, warp: false, hair: hair)
+                let withBlur = cachedBlur ?? EditorModel.apply(base, faces: faces, shapes: shapes, smoothing: false, retouch: false,
                                                                blur: blur, matte: matte, edits: edits, cut: cut, warp: false)
-                let out = cachedWarp ?? EditorModel.apply(withBlur, faces: faces, smooth: 0, shapes: shapes, retouch: false, bodies: bodies, body: body)
+                let out = cachedWarp ?? EditorModel.apply(withBlur, faces: faces, shapes: shapes, smoothing: false, retouch: false, bodies: bodies, body: body)
                 let ui = adjust.isOff ? out.uiImage() : UIImage(cgImage: adjust.apply(out.cgImage(), shape: adjustShape, crop: adjustCrop, autoTone: autoTone))
                 return (base, withBlur, out, ui, (CFAbsoluteTimeGetCurrent() - t0) * 1000, meter.stop())
             }.value
@@ -981,25 +1074,27 @@ final class EditorModel: ObservableObject {
         }
     }
 
-    /// Smooth, then Retouch, then Blur, then warp. Runs at any resolution because the face geometry and the people's
+    /// Smooth, then Retouch, then Blur, then warp, each face with its own values from `shapes`. Runs at any resolution because the face geometry and the people's
     /// matte are normalised. The preview does the first three once (`warp: false`) and reuses them while only the
     /// Face values move. Blur comes before the warp, on the photo's own layout where the cutout was made, so the warp
     /// then moves the sharp person and the blurred background together and they can't come apart.
-    nonisolated static func apply(_ img: RGBAImage, faces: [FaceGeometry], smooth: Float, shapes: [FaceShape],
+    nonisolated static func apply(_ img: RGBAImage, faces: [FaceGeometry], shapes: [FaceShape], smoothing: Bool = true,
                                   retouch: Bool = true, blur: Float = 0, matte: PersonMatte? = nil, edits: MatteEdits? = nil,
                                   cut: CutMode? = nil, warp: Bool = true, bodies: [BodyGeometry] = [], body: BodyShape = BodyShape(),
                                   hair: HairLook? = nil) -> RGBAImage {
         var out = img
-        if smooth > 0.001, !faces.isEmpty {
+        let smooth = faces.indices.map { $0 < shapes.count ? shapes[$0].smooth : 0 }
+        if smoothing, smooth.contains(where: { $0 > 0.001 }) {
+            // Each face's strength is the mask's brightness on it, so one pass smooths every face by its own amount.
             let s = min(1.0, 1024.0 / Double(max(img.width, img.height)))
             let mw = max(1, Int(Double(img.width) * s)), mh = max(1, Int(Double(img.height) * s))
-            let mask = FaceAnalyzer.skinMask(faces: faces, width: mw, height: mh)
-            let faceW = Float((faces.map { $0.box.width }.max() ?? 0.2)) * Float(img.width)
-            out = GPU.shared.smooth(out, mask: mask, maskWidth: mw, maskHeight: mh, strength: smooth, radius: max(3, faceW / 40))
+            let mask = FaceAnalyzer.skinMask(faces: faces, strengths: smooth, width: mw, height: mh)
+            let faceW = Float(faces.indices.filter { smooth[$0] > 0.001 }.map { faces[$0].box.width }.max() ?? 0.2) * Float(img.width)
+            out = GPU.shared.smooth(out, mask: mask, maskWidth: mw, maskHeight: mh, strength: 1, radius: max(3, faceW / 40))
         }
         if retouch {
             out = Retouch.apply(out, faces: faces, retouch: shapes.map(\.retouch))
-            if let hair { out = HairColor.apply(out, mask: hair.mask, shade: hair.shade, amount: hair.amount) }
+            if let hair { out = HairColor.apply(out, mask: hair.mask, shade: hair.shade, amount: hair.amount, faces: faces) }
         }
         if let cut, let matte {   // Remove background takes the place of Blur
             out = BackgroundBlur.cutOut(out, matte: matte, mode: cut, edits: edits)
@@ -1019,21 +1114,26 @@ final class EditorModel: ObservableObject {
 
     // MARK: Hair (find the hair once per photo)
 
-    /// Runs the hair segmenter on the preview in the background, once per photo; the preview redraws when it's done.
+    /// Runs the hair segmenter on the preview in the background, once per photo (and again after Remove changes it);
+    /// the preview redraws when it's done.
     func findHair() {
-        guard hairMask == nil, !findingHair, let prev = preview else { return }
+        guard hairMask == nil || hairStale, !findingHair, let prev = preview else { return }
         findingHair = true
-        let version = workingVersion
+        let version = workingVersion, faces = self.faces
         Task {
-            let (mask, ms) = await Task.detached(priority: .userInitiated) { () -> ([UInt8]?, Double) in
+            let (mask, ms) = await Task.detached(priority: .userInitiated) { () -> ([UInt8], Double) in
                 let t0 = CFAbsoluteTimeGetCurrent()
-                let m = try? HairColor.shared.mask(prev)
+                let m = HairColor.find(prev, faces: faces)
                 return (m, (CFAbsoluteTimeGetCurrent() - t0) * 1000)
             }.value
             findingHair = false
-            guard version == workingVersion else { return }
-            hairMask = mask ?? []
-            hairFound = (mask ?? []).filter { $0 > 128 }.count > HairColor.side * HairColor.side / 400
+            guard version == workingVersion else {   // the photo changed meanwhile
+                if hairAmount > 0.001 { findHair() }
+                return
+            }
+            hairStale = false
+            hairMask = mask
+            hairFound = !mask.isEmpty
             record("Hair mask (\(hairFound == true ? "found" : "none"))", ms)
             renderPreview()
         }
@@ -1058,18 +1158,20 @@ final class EditorModel: ObservableObject {
     func findPeople() {
         guard personMatte == nil, !findingPeople, let img = working else { return }
         findingPeople = true
-        let version = workingVersion, edits = blurEdits
+        let version = workingVersion, edits = blurEdits, heads = faces.map(\.box)
         Task {
-            let (matte, ms, peak) = await Task.detached(priority: .userInitiated) { () -> (PersonMatte?, Double, Double) in
+            let (matte, failed, ms, peak) = await Task.detached(priority: .userInitiated) { () -> (PersonMatte, Bool, Double, Double) in
                 let meter = MemoryMeter()
                 let t0 = CFAbsoluteTimeGetCurrent()
-                var m = try? BackgroundBlur.personMatte(img)
-                if let found = m, !edits.isEmpty { m = BackgroundBlur.withEdits(found, edits, image: img) }   // fixes stay
-                return (m, (CFAbsoluteTimeGetCurrent() - t0) * 1000, meter.stop())
+                let found = try? BackgroundBlur.personMatte(img, heads: heads)
+                // If the cutout fails it starts from nobody, so Brush can still paint who to keep.
+                var m = found ?? BackgroundBlur.withEdits(.nobody, .none, image: img)
+                if !edits.isEmpty { m = BackgroundBlur.withEdits(m, edits, image: img) }   // fixes stay
+                return (m, found == nil, (CFAbsoluteTimeGetCurrent() - t0) * 1000, meter.stop())
             }.value
             findingPeople = false
             guard version == workingVersion else { findPeopleIfNeeded(); return }   // the photo changed meanwhile
-            guard let matte else { error = "Couldn't find the people in this photo. Use Brush to paint who to keep."; return }
+            if failed { error = "Couldn't find the people in this photo. Use Brush to paint who to keep." }
             record("Person cutout (\(matte.hasPerson ? "found" : "none"))", ms, peakMB: peak)
             personMatte = matte
             if matte.edits != blurEdits { rebuildEditedMatte() }   // painted while it was found
@@ -1079,7 +1181,7 @@ final class EditorModel: ObservableObject {
     }
 
     private func findPeopleIfNeeded() {
-        if tool == .blur || blur > 0.001 { findPeople() }
+        if tool == .blur || blur > 0.001 || background != .off { findPeople() }
     }
 
     // MARK: Save
@@ -1094,21 +1196,27 @@ final class EditorModel: ObservableObject {
             return
         }
         storeShape()
-        let smooth = self.smooth, shapes = self.shapes, blur = self.blur, background = self.background
+        let shapes = self.shapes, blur = self.blur, background = self.background
         let faces = self.faces, matte = self.personMatte, edits = blurEdits, adjust = self.adjust
+        if !bodyShape.isOff { findBodies() }
         let body = bodyShape, bodies = self.bodies ?? []
-        if hairAmount > 0.001, hairMask == nil, let prev = preview { hairMask = (try? HairColor.shared.mask(prev)) ?? [] }
+        if hairAmount > 0.001, hairMask == nil || hairStale, let prev = preview {
+            hairMask = HairColor.find(prev, faces: faces)
+            hairStale = false
+        }
         let hair = hairAmount > 0.001 ? hairMask.map { HairLook(mask: $0, shade: hairShade, amount: hairAmount) } : nil
         let autoTone = adjust.auto > 0.001 ? currentAutoTone() : nil
+        let details = self.details
         let (data, ms, peak) = await Task.detached(priority: .userInitiated) { () -> (Data?, Double, Double) in
             let meter = MemoryMeter()
             let t0 = CFAbsoluteTimeGetCurrent()
-            var m = blur > 0.001 || background != .off ? (matte ?? (try? BackgroundBlur.personMatte(img))) : nil
+            var m = blur > 0.001 || background != .off ? (matte ?? (try? BackgroundBlur.personMatte(img, heads: faces.map(\.box)))) : nil
             if let found = m, found.edits != edits { m = BackgroundBlur.withEdits(found, edits, image: img) }
+            if m == nil, background != .off { return (nil, 0, meter.stop()) }   // never save the background that was taken away
             let data: Data?
             if background == .clear, let m {
                 // See-through: the people's colours, plus their coverage warped the same way as the photo for alpha (PNG).
-                var out = EditorModel.apply(img, faces: faces, smooth: smooth, shapes: shapes, matte: m, cut: .foreground, bodies: bodies, body: body, hair: hair)
+                var out = EditorModel.apply(img, faces: faces, shapes: shapes, matte: m, cut: .foreground, bodies: bodies, body: body, hair: hair)
                 var alpha = BackgroundBlur.cutOut(img, matte: m, mode: .mask)
                 if shapes.contains(where: { !$0.isOff }) || !body.isOff {
                     alpha = GPU.shared.warp(alpha, ops: EditorModel.warpOps(faces: faces, shapes: shapes, bodies: bodies, body: body, width: img.width, height: img.height))
@@ -1117,21 +1225,24 @@ final class EditorModel: ObservableObject {
                 let ui = out.uiImageWithAlpha()
                 data = adjust.isOff ? ui.pngData() : ui.cgImage.map { UIImage(cgImage: adjust.apply($0, autoTone: autoTone)).pngData() } ?? ui.pngData()
             } else {
-                let out = EditorModel.apply(img, faces: faces, smooth: smooth, shapes: shapes, blur: blur, matte: m, cut: background.previewMode, bodies: bodies, body: body, hair: hair)
+                let out = EditorModel.apply(img, faces: faces, shapes: shapes, blur: blur, matte: m, cut: background.previewMode, bodies: bodies, body: body, hair: hair)
                 data = (adjust.isOff ? out.uiImage() : UIImage(cgImage: adjust.apply(out.cgImage(), autoTone: autoTone))).jpegData(compressionQuality: 0.95)
             }
-            return (data, (CFAbsoluteTimeGetCurrent() - t0) * 1000, meter.stop())
+            return (data.map { details?.added(to: $0) ?? $0 }, (CFAbsoluteTimeGetCurrent() - t0) * 1000, meter.stop())
         }.value
         record("Full-size render + \(background == .clear ? "PNG" : "JPEG") (\(img.width)×\(img.height))", ms, peakMB: peak)
         guard let data else { error = "Couldn't prepare the photo for saving. Tap Save to try again."; return }
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                PHAssetCreationRequest.forAsset().addResource(with: .photo, data: data, options: nil)
+                let copy = PHAssetCreationRequest.forAsset()
+                copy.addResource(with: .photo, data: data, options: nil)
+                copy.creationDate = details?.taken   // beside the original in the library; nil is now
             }
             info = "Saved to Photos"
+            savedEdit = edit
             edited = false
         } catch {
-            self.error = error.localizedDescription
+            self.error = "Couldn't save to Photos. Tap Save to try again. (\(error.localizedDescription))"
         }
     }
 
@@ -1145,8 +1256,12 @@ final class EditorModel: ObservableObject {
     var faceSlidersMoved: Bool {
         var v = sliderShape(keeping: FaceShape())
         v.retouch = FaceRetouch()
+        v.smooth = 0
         return v != FaceShape()
     }
+
+    /// Whether Smooth is on for any face.
+    var smoothMoved: Bool { faces.indices.contains { ($0 == selectedFace ? smooth : $0 < shapes.count ? shapes[$0].smooth : 0) > 0.001 } }
 
     /// Puts every Face slider on the selected face back to the middle (one undo step). Its Reshape pushes,
     /// Retouch values and Smooth stay.
@@ -1154,6 +1269,7 @@ final class EditorModel: ObservableObject {
         sliderEditing(true)
         var v = FaceShape()
         v.retouch = sliderShape(keeping: v).retouch
+        v.smooth = smooth
         showSliders(v)
         sliderEditing(false)
     }
@@ -1187,6 +1303,15 @@ final class EditorModel: ObservableObject {
     }
 }
 
+extension PersonMatte {
+    /// Nobody found, as a start for Brush (256 square over the whole photo).
+    static var nobody: PersonMatte {
+        let n = 256, none = [UInt8](repeating: 0, count: n * n)
+        return PersonMatte(width: n, height: n, base: none, alpha: none, holeWidth: 1, holeHeight: 1, hole: [0], fill: [0, 0, 0, 255],
+                           fgWidth: 1, fgHeight: 1, fg: [0, 0, 0, 255], hasPerson: false)
+    }
+}
+
 /// Retouch › Hair as the renderer needs it.
 struct HairLook {
     var mask: [UInt8]
@@ -1198,4 +1323,5 @@ struct HairLook {
 struct HairKey: Equatable {
     var shade: HairShade
     var amount: Float
+    var version: Int   // of the hair found
 }

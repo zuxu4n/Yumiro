@@ -89,7 +89,7 @@ final class GPU {
         return readBack(dst)
     }
 
-    /// Face-shape warp: up to 64 slider operations plus the Reshape pushes.
+    /// Face-shape warp: the sliders' handles and the Reshape pushes (see FaceAnalyzer.warpOps).
     func warp(_ img: RGBAImage, ops: [WarpOp]) -> RGBAImage {
         guard !ops.isEmpty else { return img }
         let src = texture(img)
