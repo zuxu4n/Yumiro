@@ -53,9 +53,9 @@ The 2026-10-27 source review confirmed that `ContentView` still routes Spot to `
 | Heal → People, Brush, Erase | Compact actions; stable photo size across all Heal tabs | None; design spec `ca7c7dd` | Selected mockup only; spec pushed; no app UI changes |
 | Background → Remove | Labeled swatches | This change | Implemented; source checks passed; native validation pending |
 | Background → shared mask corrections | Compact rows; revised spacing and no footer text | None; design handoff in this change | Reviewed design only; app UI not implemented |
-| Photo Adjust → Auto | Fifth tile in the Focused slider hybrid strip, first of the light/color tiles | Adjust Auto commit | Implemented; one tap applies 70; 0...100 slider with 0 / 100 endpoints; also in the video editor since 2026-12-16 |
+| Photo Adjust → Auto | Fifth tile in the Focused slider hybrid strip, first of the light/color tiles | Adjust Auto commit | Implemented; tapping it changes nothing, the slider starts at 0 (one tap applied 70 until 2026-12-17); 0...100 slider with 0 / 100 endpoints; also in the video editor since 2026-12-16 |
 | Body tool | Ninth tool, beauty group after Face; one option rail (Waist, Legs, Taller) and the Face focused slider row and footer | Body commit | Implemented; icon `figure.stand`; no new styles |
-| Photo Adjust → Looks | Sixth tile in the light/color strip; the Focused slider hybrid header, a row of look tiles styled like the crop shapes (12% accent backing, short underline), then the 0...100 slider | Looks commit | Implemented; picking a look or tapping the tile turns it on at 80; also in the video editor since 2026-12-16; since 2026-12-16 the slider is in the header, so the panel is no taller than for the other tools |
+| Photo Adjust → Looks | Sixth tile in the light/color strip; the Focused slider hybrid header, a row of look tiles styled like the crop shapes (12% accent backing, short underline), then the 0...100 slider | Looks commit | Implemented; picking a look or tapping the tile changes nothing until the slider moves (they turned it on at 80 until 2026-12-17); also in the video editor since 2026-12-16; since 2026-12-16 the slider is in the header, so the panel is no taller than for the other tools |
 | Retouch panel | Face-style stacked rails (Skin, Teeth, Eyes) and the focused one-way slider | Retouch skin commit | Implemented with the Blemishes, Wrinkles and Under eyes features; replaces the unaccepted Compact rows proposal, which could not hold six adjustments |
 | Names and groups; Makeup tool | Face in six categories, clearer option names, Makeup as a tool of its own, Filters for Looks, Even tone for Tone, Remove for Heal | Names and groups commit | Approved by the user on 2026-12-16; no new styles. Full list in Names and groups below |
 | Video scrub bar | Frame strip: play button and a 44 pt strip of the video's frames with an accent marker between the video and its controls; time and length over the video's bottom right corner | Frame strip commit | Selected by the user on 2026-12-16 over Simple bar (a slider with times), after Mobbin research ([Instagram](https://mobbin.com/screens/dc4232e7-a2e0-4b8e-adb0-1a1d7ebdc625), [Snapchat](https://mobbin.com/screens/f0c7b6d2-a6d7-44fd-82d3-99fa42236e9c), [Headspace](https://mobbin.com/screens/418cba49-c2c1-46ff-91cb-86242a022b5d)). Implemented in `VideoEditView.swift`; dragging pauses, and the video stays where the finger lifts |
@@ -63,10 +63,13 @@ The 2026-10-27 source review confirmed that `ContentView` still routes Spot to `
 | Video zoom | The photo editor's approved pinch, two-finger move and fit button (Soft controls), shared in `CanvasZoom.swift`. The button sits at the bottom left, as the time is at the right | Video zoom commit | Asked for by the user on 2026-12-16; no new styles. Holding still compares even while zoomed, as video has no Compare button; the top bar's hint says “Hold to compare · Pinch to zoom” |
 | Video face selection | The photo editor's: tap a face; blue lines on the selected one, white on the others; VoiceOver says which face it is (the words in the footer went on 2026-12-16) | Video faces commit | Asked for by the user on 2026-12-16; no new styles. The biggest face starts selected. If the selected person leaves the picture, the biggest face there takes over until they return |
 | Text under sliders | None, in every panel of the photo and video editors | Not committed yet | Asked for by the user on 2026-12-16. See the rule below |
+| Values that change by themselves | None: picking a tool, tab, filter, colour or style never moves a slider or changes the photo; only moving a slider does | Not committed yet | Asked for by the user on 2026-12-17 (Auto applied 70, Filters 80, Smooth 30 before). Picking a filter, hair colour or eyeliner style at 0 is not an undo step. Enhance's button is the one exception: pressing it is the edit |
+| No Reset all; no "No face found" lines | Reset all is gone from Adjust, Face, Body, Retouch, Makeup and the video panels; each slider keeps its own reset, and Undo takes back the rest. With no face, person or hair the sliders are greyed with no line under them; the reason is only in the VoiceOver hint. Lines that say what to do (a face that couldn't be mapped, no floor below the feet, finding the hair) stay. Warp's Reset face stays: it is the only way to clear pushes | Not committed yet | Asked for by the user on 2026-12-17 ("No person" and "No hair" went with "No face" so the panels match). Older notes below that mention Reset all or the no-face line are history |
+| The line under a tile means edited | Selection is the soft 12% accent backing, accent text and semibold label only. The short 14 × 2 pt accent line (`EditedLine`) now marks an option with edits, in place of the 6 pt dot: the main tool bar, Adjust's tools (beside the value that replaces the icon), Face/Retouch/Makeup/Body rails, the Filters tile whose filter is on, and a flip that's on. Crop shapes have no line. A picked option with edits shows both | Not committed yet | Asked for by the user on 2026-12-17 ("selected options already highlight the selection"). Older notes below about selected underlines and changed dots are history |
 
 **No text under a slider (2026-12-16, the user).** The end words (Smaller / Larger, Original / Smoother), the −100 / 0 / +100 marks, descriptions, instructions and “Face 1 of 3 · tap another face to switch” are gone. This replaces every mention of endpoint words, helper text and footer guidance further down. What stays:
 
-- A short note when a slider can't do its job on this photo: no face, person, hair, waist or legs found, a face that couldn't be mapped, no floor below the feet, Remove background being on. `PanelFooter(note:)` and `FooterNote` show it beside Reset all.
+- A short note when a slider can't do its job on this photo and there's something to know: waist or legs not found, a face that couldn't be mapped, no floor below the feet, finding the hair, Remove background being on. `PanelFooter(note:)` shows it, and takes no room when there's nothing to say. No face, person or hair found shows no note: the slider is only greyed (2026-12-17).
 - VoiceOver still hears what a slider does, its two ends and which face it changes, in the slider's hint.
 - Text that isn't under a slider: Enhance's line above its button, People's tap hint, Turn's “Drag the oval around the head”, and Background › Remove's status line in Auto.
 - Spot's Reset moved up beside its value, as in Warp (`brushParameter`). Remove's and Background's tabs are pinned to the top of the panel, so they don't move when the controls under them change.
@@ -146,7 +149,7 @@ Existing `Space` constants: `xs = 4`, `s = 8`, `m = 12`, `l = 16`, `xl = 24`, `x
 - Primary neutral control radius: 14 pt. Value badge radius: 10 pt.
 - Bottom picker: 66 pt high. Each tool has a 58 pt visual backing inside a 66 pt target, minimum width 66 pt, 6 pt horizontal content padding.
 - Picker item spacing: 2 pt. Horizontal outer padding: 8 pt. Group dividers: 24 pt high with 5 pt horizontal padding.
-- Selected picker underline: 14 x 2 pt, 3 pt above the backing's bottom edge. Changed-tool dots: 6 x 6 pt on non-selected tools.
+- Edited line: 14 x 2 pt, 3 pt above the backing's bottom edge, on any option with edits, picked or not (2026-12-17; it was the selected underline, and edits had 6 x 6 pt dots).
 - Canvas controls: bottom-left/bottom-right, 12 pt inset. Original stays top-center with a 10 pt top inset.
 - Tool panel: existing minimum 184 pt area, generally 16 pt horizontal and 12 pt vertical padding. Preserve canvas proportions when changing a panel.
 - Native sliders keep system track/thumb rendering and a 44 pt interaction frame. The mockup's 4 px track and 26 px thumb are illustrative.
@@ -196,11 +199,11 @@ Approved by the user as "Names and moves", then Heal to Remove the same day. The
 | Face | Eyebrows | Position, Thickness, Arch, Tail, Tilt | Position was Raise; Thickness was Thick; Arch was Shape; Tail was Lift |
 | Retouch | Skin, Teeth, Eyes, Hair | Skin: Blemishes, Wrinkles, Under eyes, Even tone; the others as before | Even tone was Tone; Makeup and Liner moved out |
 | Makeup | Lipstick, Blush, Eyeliner, Eyebrows | Rose; Pink; Natural, Winged, Bold; Fill | Retouch's Makeup (Lips, Blush, Brows) and Liner |
-| Adjust | Filters | Soft, Golden, Cool, Film, Vivid, Mono, Rose, Dusk | Was Looks |
+| Adjust | Filters | None, Soft, Golden, Cool, Film, Vivid, Mono, Rose, Dusk | Was Looks. None (asked for by the user on 2026-12-17) is first and picked at the start; it takes the filter off and puts the slider back to 0 in one undo step, and the slider is greyed until a look is picked |
 | Remove | | Spot, People, Brush, Erase | The tool was Heal; its icon is an eraser (was a bandage) and its busy label is “Removing…” |
 
 - `FaceArea.features` is the one list of Face's sliders; every slider is in one category only, and its name is `FaceFeature.title`.
-- Makeup is the tenth tool, in the beauty group after Retouch, with a brush as its icon. It is Retouch's panel with its own categories. Its values stay in `FaceRetouch`; Reset all and the changed dot count only the open tool's values (`resetMakeup`, `resetRetouch`), each reset one undo step.
+- Makeup is the tenth tool, in the beauty group after Retouch, with a brush as its icon. It is Retouch's panel with its own categories. Its values stay in `FaceRetouch`; the changed dot counts only the open tool's values. (Its Reset all was removed on 2026-12-17.)
 - The video editor shares the Face and Adjust panels, so it has the same names (no Turn). The camera's Lips slider is called Mouth.
 
 ## Home: approved Quick start
@@ -236,6 +239,7 @@ Close left, Undo/Redo truly centered as a pair with 4 pt spacing, Save right. Sa
 ### Soft canvas controls
 
 - Compare: 44 x 44 pt, rounded rectangle radius 14; hold to compare, not a toggle. Active appearance adds accent foreground and a 12% tint.
+- The picture itself never fades: Compare, undo and any other change swap it at once, and only the Original badge fades. A fade between the edit and the original let the dark canvas through halfway, which read as a dark flash (found by the user on 2026-12-17).
 - Original: non-interactive top-center badge; minimum height 28 pt; horizontal padding 12 pt, vertical padding 5 pt, radius 14.
 - Fit: appears only for `zoom > 1.01`; inward arrows plus the current one-decimal zoom factor; minimum 44 pt height; horizontal padding 12 pt; icon/value spacing 7 pt. Tap resets zoom to 1 and pan to zero.
 - Shared backing: regular material, subtle 1 pt border (primary at 8%, active accent at 28%), black shadow at 8% opacity, radius 2, y-offset 1.
@@ -246,13 +250,13 @@ Image aspect-fit sizing, clipping, pinch/pan calculations, photo hold behavior, 
 
 Header has Smooth skin, a fixed accent numeric value badge, and Reset. A full-width native slider sits below, then helper text, with 8 pt vertical spacing. Header and slider have 44 pt interaction frames; value badge is at least 44 x 32 pt.
 
-Each face has its own Smooth value (the user, 2026-12-16), like Retouch and Makeup: with several faces the photo shows the face lines (cyan on the picked face, white on the others), a tap on a face picks it, and the slider, value and Reset are that face's. The video editor's Smooth is per person the same way. The camera still smooths every face alike. The first time Smooth opens, every face starts at 30.
+Each face has its own Smooth value (the user, 2026-12-16), like Retouch and Makeup: with several faces the photo shows the face lines (cyan on the picked face, white on the others), a tap on a face picks it, and the slider, value and Reset are that face's. The video editor's Smooth is per person the same way. The camera still smooths every face alike. Every face starts at 0; opening Smooth changes nothing (the user, 2026-12-17; it put every face at 30 before).
 
 Behavior that must remain intact:
 
 - Continuous internal range `0...1`, shown as rounded `0...100`.
-- First entry into Smooth on a photo starts every face at `0.3` (display **30**) as one undo step. Returning to the tool does not reapply it.
-- Reset goes to **0**, not 30. It is disabled near zero (`abs(smooth) < 0.001`) or while busy.
+- Opening Smooth never changes a value: every face starts at **0** (the user, 2026-12-17).
+- Reset goes to **0**. It is disabled near zero (`abs(smooth) < 0.001`) or while busy.
 - Each drag is bracketed by `model.sliderEditing(editing)`; Reset brackets its assignment with `sliderEditing(true/false)`. Each actual drag/reset remains one undo step.
 - Native slider availability follows the existing busy lock. No new no-face restriction was added.
 - Helper: “Edges, eyes and lips stay sharp”; no-face: “No face found in this photo”; busy: “Available when processing finishes”.
@@ -263,8 +267,8 @@ Where the Adjust sections below say otherwise, this wins.
 
 - One tool row for every tool, always the same eight tiles in the same order: Crop, Rotate, Auto, Filters, Brightness, Contrast, Saturation, Warmth. Tiles are 46 pt high and one width, at least 54 pt; when they don't all fit, half of the next one shows, with Face's 16 pt fade. A tap never moves the row, unless the tapped tile is cut off: then the row goes to that end.
 - Every tool's controls are a 44 pt header and a 58 pt row with 6 pt gaps, 160 pt with the tool row, so the picture never changes size. `testEveryAdjustToolTakesTheSameRoom` checks this. Only the accessibility text sizes stack and grow.
-- In the header, the name is on the left and the actions are on the right. The value (at least 52 pt wide), Reset and Reset all (46 pt) sit in the same place for every light and color tool, whatever the length of the name; Rotate's Reset and Reset all line up with them.
-- Filters has its slider in the header, in place of its name, and the looks in the row below.
+- In the header, the name is on the left and the actions are on the right. The value (at least 52 pt wide) and Reset sit in the same place for every light and color tool, whatever the length of the name; Rotate's Reset lines up with them. (Reset all was removed on 2026-12-17.)
+- Filters has its slider in the header, in place of its name, and the looks in the row below, None first.
 - Switching tools isn't animated.
 
 ## Adjust → Crop: approved Shape rail

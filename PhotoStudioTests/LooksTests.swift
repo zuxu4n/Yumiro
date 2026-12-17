@@ -17,9 +17,16 @@ final class LooksTests: XCTestCase {
         var a = Adjustments()
         a.look = .film
         XCTAssertTrue(a.isOff, "A picked look at zero changes nothing")
-        a.lookAmount = Adjustments.lookStart
+        a.lookAmount = 0.8
         XCTAssertFalse(a.isOff)
         XCTAssertEqual(AdjustTool.looks.label(a.lookAmount), "80")
         XCTAssertEqual(AdjustTool.looks.reset(a).lookAmount, 0)
+
+        // None is the start, and a None with an amount left over still changes nothing.
+        XCTAssertNil(Adjustments().look)
+        var none = Adjustments()
+        none.lookAmount = 0.8
+        XCTAssertTrue(none.isOff)
+        XCTAssertFalse(none.lookOn)
     }
 }

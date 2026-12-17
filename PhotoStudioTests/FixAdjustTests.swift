@@ -238,7 +238,7 @@ final class FixAdjustTests: XCTestCase {
     @MainActor
     func testEveryAdjustToolTakesTheSameRoom() {
         var edited = Adjustments()
-        edited.brightness = 1; edited.auto = 0.7; edited.lookAmount = 0.8; edited.straighten = 0.5; edited.turns = 1
+        edited.brightness = 1; edited.auto = 0.7; edited.look = .film; edited.lookAmount = 0.8; edited.straighten = 0.5; edited.turns = 1
         for width: CGFloat in [288, 343, 361, 370, 408] {
             for size in [DynamicTypeSize.small, .large, .xxxLarge] {
                 for a in [Adjustments(), edited] {

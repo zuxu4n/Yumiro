@@ -24,7 +24,7 @@ final class AutoToneTests: XCTestCase {
 
         var a = Adjustments()
         XCTAssertTrue(a.isOff)
-        a.auto = Adjustments.autoStart
+        a.auto = 0.7
         XCTAssertFalse(a.isOff)
         XCTAssertEqual(AdjustTool.auto.label(a.auto), "70")
         XCTAssertEqual(AdjustTool.auto.reset(a).auto, 0)

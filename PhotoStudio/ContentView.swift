@@ -242,7 +242,10 @@ struct ContentView: View {
                     Color(.secondarySystemBackground)
                     if let img = comparing ? model.original : model.display {
                         ZStack {
+                            // Never faded: a fade between the edit and the original lets the background through halfway,
+                            // which looked like a dark flash on Compare (the user, 2026-12-17).
                             Image(uiImage: img).resizable().scaledToFit()
+                                .transaction { $0.animation = nil }
                             if model.selectionTint, !comparing, let sel = model.selectionOverlay {
                                 Image(uiImage: sel).resizable().scaledToFit().allowsHitTesting(false)
                             }
@@ -290,19 +293,21 @@ struct ContentView: View {
                         Circle().stroke(Color.white, lineWidth: 1.5).frame(width: d, height: d)
                             .shadow(color: .black.opacity(0.6), radius: 1).allowsHitTesting(false)
                     }
-                    if comparing {
-                        Text("Original")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .padding(.horizontal, 12).padding(.vertical, 5)
-                            .frame(minHeight: 28)
-                            .background(CanvasControlBackground())
-                            .frame(maxHeight: .infinity, alignment: .top).padding(.top, 10)
-                            .transition(.opacity)
-                            .allowsHitTesting(false)
+                    ZStack {   // only the label fades in and out
+                        if comparing {
+                            Text("Original")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.primary)
+                                .padding(.horizontal, 12).padding(.vertical, 5)
+                                .frame(minHeight: 28)
+                                .background(CanvasControlBackground())
+                                .frame(maxHeight: .infinity, alignment: .top).padding(.top, 10)
+                                .transition(.opacity)
+                                .allowsHitTesting(false)
+                        }
                     }
+                    .animation(.default, value: comparing)
                 }
-                .animation(.default, value: comparing)
                 .contentShape(Rectangle())
                 .onTapGesture { location in
                     guard model.busy == nil, let p = imagePoint(location, in: geo.size) else { return }
@@ -535,7 +540,7 @@ struct ContentView: View {
         .sensoryFeedback(.selection, trigger: model.tool)
     }
 
-    /// The selected tool has a soft accent backing and underline; a dot marks other tools with edits.
+    /// The selected tool has a soft accent backing; a short line under a tool means it has edits.
     private func toolButton(_ t: Tool) -> some View {
         let on = t == model.tool
         let changed = toolChanged(t)
@@ -544,11 +549,6 @@ struct ContentView: View {
         } label: {
             VStack(spacing: 3) {
                 StudioIcon(t.icon, size: 26, selected: on)
-                    .overlay(alignment: .topTrailing) {
-                        if changed && !on {
-                            Circle().fill(.secondary).frame(width: 6, height: 6).offset(x: 6, y: -2)
-                        }
-                    }
                 Text(t.rawValue)
                     .font(.caption2.weight(on ? .semibold : .regular))
                     .lineLimit(1)
@@ -563,12 +563,7 @@ struct ContentView: View {
                     .fill(on ? Color.brandSoft : .clear)
             }
             .overlay(alignment: .bottom) {
-                if on {
-                    Capsule()
-                        .fill(Color.accentColor)
-                        .frame(width: 14, height: 2)
-                        .padding(.bottom, 3)
-                }
+                if changed { EditedLine().padding(.bottom, 3) }
             }
             .frame(height: 66)
             .contentShape(Rectangle())
@@ -579,7 +574,7 @@ struct ContentView: View {
         .accessibilityShowsLargeContentViewer { StudioLabel.held(t.rawValue, icon: t.icon) }   // the editor caps text size
     }
 
-    /// Whether a tool has changed the photo (for the dot in the tool bar). Face and Warp count the selected face.
+    /// Whether a tool has changed the photo (for the line in the tool bar). Face and Warp count the selected face.
     private func toolChanged(_ t: Tool) -> Bool {
         switch t {
         case .enhance: return model.enhanceOn
@@ -765,10 +760,9 @@ struct ContentView: View {
                   value: { f in Binding(get: { model[keyPath: f.value] }, set: { model[keyPath: f.value] = $0 }) },
                   edited: { $0 == .position ? model.positionMoved : abs(model[keyPath: $0.value]) > 0.001 },
                   busy: model.busy != nil,
-                  unavailable: { model.faceCount == 0 ? "No face found in this photo"
-                      : $0.needsMesh && !model.selectedHasMesh ? "Couldn't map this face closely enough for \($0.title). Try a sharper photo with the face towards the camera" : nil },
+                  noFace: model.faceCount == 0,
+                  unavailable: { $0.needsMesh && !model.selectedHasMesh ? "Couldn't map this face closely enough for \($0.title). Try a sharper photo with the face towards the camera" : nil },
                   whichFace: whichFace,
-                  canResetAll: model.faceSlidersMoved, resetAll: model.resetFaceSliders,
                   editing: { sliding = $0; model.sliderEditing($0) }) {
             positionRow
         }
@@ -803,15 +797,11 @@ struct ContentView: View {
             brushParameter("Strength", value: $model.reshapeStrength, range: 0.1...1, reset: 1,
                            hint: "Changes how far the face moves with your drag. Lower is gentler; higher is stronger.")
 
-            FooterStack {
-                FooterNote(text: model.busy == nil && model.faceCount == 0 ? "No face found in this photo" : nil)
-
-                PanelTextButton(title: "Reset face") { model.resetReshape() }
-                    .disabled(!model.selectedHasPushes || model.busy != nil)
-                    .fixedSize()
-                    .accessibilityHint("Removes only this face's Warp pushes. Keeps Face adjustments and brush settings.")
-            }
-            .frame(minHeight: FaceControlLayout.footerHeight)
+            PanelTextButton(title: "Reset face") { model.resetReshape() }
+                .disabled(!model.selectedHasPushes || model.busy != nil)
+                .fixedSize()
+                .accessibilityHint("Removes only this face's Warp pushes. Keeps Face adjustments and brush settings.")
+                .frame(maxWidth: .infinity, minHeight: FaceControlLayout.footerHeight, alignment: .trailing)
         }
     }
 
@@ -900,7 +890,7 @@ struct ContentView: View {
                     .disabled(unavailable)
                     .accessibilityLabel("Body, \(f.rawValue)")
                     .accessibilityValue(valueLabel + (edited ? "" : ", neutral"))
-                    .accessibilityHint(f.explanation)
+                    .accessibilityHint((noBody ? "No person found in this photo. " : "") + f.explanation)
 
                     AdjustmentValueBadge(label: valueLabel, edited: edited, unavailable: unavailable)
 
@@ -912,13 +902,9 @@ struct ContentView: View {
                 }
                 .frame(minHeight: FaceControlLayout.rowHeight)
 
-                PanelFooter(canResetAll: !model.bodyShape.isOff && model.busy == nil, resetAll: {
-                    model.sliderEditing(true)
-                    model.bodyWaist = 0; model.bodyLegs = 0; model.bodyTaller = 0
-                    model.sliderEditing(false)
-                }, note: model.busy != nil ? nil : noBody ? "No person found in this photo" : missingPart
-                    ?? (f == .taller && room < 0.3 ? "Needs some floor below the feet to stretch into" : nil),
-                            resetHint: "Returns waist, legs and height to the original")
+                // With no person the slider is only greyed, as with no face (the user, 2026-12-17).
+                PanelFooter(note: model.busy != nil || noBody ? nil : missingPart
+                    ?? (f == .taller && room < 0.3 ? "Needs some floor below the feet to stretch into" : nil))
             }
         }
     }
@@ -1000,7 +986,8 @@ struct ContentView: View {
                 .disabled(unavailable)
                 .accessibilityLabel("\(category.rawValue), \(f.title)")
                 .accessibilityValue(valueLabel + (edited ? "" : ", neutral"))
-                .accessibilityHint((f == .hair ? "" : whichFace.map { $0 + " " } ?? "") + f.explanation + " Left: \(f.directions.negative). Right: \(f.directions.positive).")
+                .accessibilityHint((f == .hair ? (model.hairFound == false ? "No hair found in this photo. " : "")
+                                    : model.faceCount == 0 ? "No face found in this photo. " : whichFace.map { $0 + " " } ?? "") + f.explanation + " Left: \(f.directions.negative). Right: \(f.directions.positive).")
 
                 AdjustmentValueBadge(label: valueLabel, edited: edited, unavailable: unavailable)
 
@@ -1013,18 +1000,14 @@ struct ContentView: View {
             }
             .frame(minHeight: FaceControlLayout.rowHeight)
 
-            PanelFooter(canResetAll: (makeup ? model.makeupMoved : model.retouchMoved) && model.busy == nil,
-                        resetAll: { if makeup { model.resetMakeup() } else { model.resetRetouch() } },
-                        note: retouchNote(f),
-                        resetHint: makeup ? "Takes all the makeup off this face" : "Returns every Retouch adjustment on this face, and the hair colour, to zero")
+            PanelFooter(note: retouchNote(f))
         }
     }
 
-    /// Why a Retouch or Makeup slider does nothing on this photo.
+    /// While the hair is being found, says so. With no face or no hair the sliders are only greyed, with no note (the
+    /// user, 2026-12-17).
     private func retouchNote(_ f: RetouchFeature) -> String? {
-        if model.busy != nil { return nil }
-        if f == .hair { return model.findingHair ? "Finding the hair…" : model.hairFound == false ? "No hair found in this photo" : nil }
-        return model.faceCount == 0 ? "No face found in this photo" : nil
+        model.busy == nil && f == .hair && model.findingHair ? "Finding the hair…" : nil
     }
 
     /// Labeled swatches change only Remove's presentation; the model keeps its existing undo boundary.
@@ -1203,11 +1186,10 @@ struct ContentView: View {
             })
             .tint(Color.brand)
             .frame(height: 44)
-            .disabled(model.busy != nil)
+            .disabled(model.busy != nil || model.faceCount == 0)   // greyed, with no note, when there's no face
             .accessibilityLabel("Smooth skin")
-            .accessibilityHint(whichFace ?? "")
+            .accessibilityHint(model.faceCount == 0 ? "No face found in this photo." : whichFace ?? "")
 
-            if model.busy == nil, model.faceCount == 0 { HintText("No face found in this photo") }
         }
     }
 

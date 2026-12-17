@@ -87,16 +87,16 @@ final class SmoothPerFaceTests: XCTestCase {
 
         model.tool = .smooth
         model.toolShown(.smooth)
-        XCTAssertEqual(model.smooth, model.smoothStart, "Smooth starts at the same value on every face")
+        XCTAssertEqual(model.smooth, 0, "Smooth starts at 0 on every face")
         tap(0.73)
         XCTAssertEqual(model.selectedFace, 1, "a tap on a face in Smooth picks it")
-        XCTAssertEqual(model.smooth, model.smoothStart)
+        XCTAssertEqual(model.smooth, 0)
 
         model.sliderEditing(true)
         model.smooth = 0.8
         model.sliderEditing(false)
         tap(0.27)
-        XCTAssertEqual(model.smooth, model.smoothStart, "the other face keeps its own value")
+        XCTAssertEqual(model.smooth, 0, "the other face keeps its own value")
         tap(0.73)
         XCTAssertEqual(model.smooth, 0.8)
         XCTAssertTrue(model.smoothMoved)
@@ -107,7 +107,8 @@ final class SmoothPerFaceTests: XCTestCase {
 
         await model.undo()   // the drag (Reset all changed nothing, so it isn't a step)
         XCTAssertEqual(model.selectedFace, 1)
-        XCTAssertEqual(model.smooth, model.smoothStart)
+        XCTAssertEqual(model.smooth, 0)
+        XCTAssertFalse(model.smoothMoved)
         model.close()
     }
 

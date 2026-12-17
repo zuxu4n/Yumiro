@@ -350,7 +350,7 @@ struct VideoEditView: View {
             case .face:
                 FacePanel(area: $area, subtabs: $subtabs,
                           value: { value($0.shape) }, edited: { abs(looks[selected][keyPath: $0.shape]) > 0.001 },
-                          whichFace: whichFace, canResetAll: !looks[selected].isOff, resetAll: resetFace, editing: { sliding = $0 })
+                          whichFace: whichFace, editing: { sliding = $0 })
             case .retouch: retouchPanel
             case .adjust: AdjustPanel(adjust: $adjust, tool: $adjustTool, freeCrop: false)
             }
@@ -380,28 +380,13 @@ struct VideoEditView: View {
                 .onChange(of: retouch) { _, r in withMovement { proxy.scrollTo(r, anchor: .center) } }
             }
             .sensoryFeedback(.selection, trigger: retouch)
-            VStack(alignment: .leading, spacing: Space.xs) {
-                FocusedSlider(name: retouch.rawValue, resetLabel: "Reset \(retouch.rawValue)", hint: (whichFace.map { $0 + ". " } ?? "") + "Left: Original. Right: \(retouch.full).",
-                              value: retouchValue(retouch),
-                              range: 0...1, editing: { sliding = $0 })
-                PanelFooter(canResetAll: VideoRetouch.allCases.contains { retouchValue($0).wrappedValue > 0.001 }, resetAll: resetRetouch)
-            }
+            FocusedSlider(name: retouch.rawValue, resetLabel: "Reset \(retouch.rawValue)", hint: (whichFace.map { $0 + ". " } ?? "") + "Left: Original. Right: \(retouch.full).",
+                          value: retouchValue(retouch),
+                          range: 0...1, editing: { sliding = $0 })
         }
     }
 
     private func retouchValue(_ r: VideoRetouch) -> Binding<Float> { value(r.value) }
-
-    /// The selected face's Face sliders back to the middle; Smooth and Retouch stay, as in the photo editor.
-    private func resetFace() {
-        var shape = FaceShape()
-        shape.retouch = looks[selected].retouch
-        shape.smooth = looks[selected].smooth
-        looks[selected] = shape
-    }
-
-    private func resetRetouch() {
-        for r in VideoRetouch.allCases { retouchValue(r).wrappedValue = 0 }
-    }
 
     private func load() async {
         box.looks = looks

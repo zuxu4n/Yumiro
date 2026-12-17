@@ -217,7 +217,7 @@ struct Chip: View {
     }
 }
 
-/// A small text button on the panel (Reset all, Clear, Add shadow); the prominent one (Remove) is filled.
+/// A small text button on the panel (Reset face, Clear, Add shadow); the prominent one (Remove) is filled.
 struct PanelTextButton: View {
     let title: String
     var icon: String?

@@ -596,7 +596,6 @@ final class EditorModel: ObservableObject {
         bodyWaist = 0; bodyLegs = 0; bodyTaller = 0
         hairMask = nil; hairFound = nil; hairAmount = 0; hairShade = .brown
         hairStale = false
-        smoothOpened = false
         enhanceOn = false
         enhanceStrength = enhanceStrengthDefault
         unenhanced = nil
@@ -649,26 +648,14 @@ final class EditorModel: ObservableObject {
         edited = false
     }
 
-    // MARK: Where Smooth starts
+    // MARK: Showing a tool
 
-    /// Every face's Smooth value the first time the Smooth tool is shown on a photo (picked in testing). Photos that
-    /// never go into Smooth aren't smoothed.
-    let smoothStart: Float = 0.3
-    private var smoothOpened = false
-
+    /// Gets ready what a tool needs. Showing a tool never changes the photo: every value stays where it is until its
+    /// slider moves (the user, 2026-12-17), so Smooth starts at 0 too.
     func toolShown(_ t: Tool) {
         if t == .blur { findPeople() }
         if t == .body { findBodies() }
         updateBlurOverlay()
-        guard t == .smooth, !smoothOpened, hasImage, faceCount > 0 else { return }   // without a face there's nothing to smooth
-        smoothOpened = true
-        storeShape()
-        if shapes.allSatisfy({ $0.smooth < 0.001 }) {
-            pushUndo(undoStep(.unchanged))
-            for i in shapes.indices { shapes[i].smooth = smoothStart }
-            smooth = smoothStart
-            renderPreview()
-        }
     }
 
     // MARK: Enhance (Real-ESRGAN from the photo's own pixels, faces kept as they are; destructive)

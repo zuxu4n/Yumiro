@@ -27,7 +27,7 @@ enum CropRatio: String, CaseIterable, Identifiable {
 /// The Adjust settings, the same for photos and videos: crop, turn, flip and straighten, then light and colour.
 struct Adjustments: Equatable {
     var auto: Float = 0         // 0...1, how much of Auto (AutoTone, found from the photo or video) is faded in
-    var look: Look = .soft      // Filters: the look picked, and how much of it (0...1)
+    var look: Look?             // Filters: the look picked, nil for None (the user, 2026-12-17), and how much of it (0...1)
     var lookAmount: Float = 0
     var brightness: Float = 0   // -1...1
     var contrast: Float = 0     // -1...1
@@ -42,10 +42,9 @@ struct Adjustments: Equatable {
     var straighten: Float = 0   // -1...1 = 15 degrees anticlockwise...clockwise, zoomed in so no corner shows
 
     static let maxStraighten: Double = 15   // degrees
-    static let autoStart: Float = 0.7       // what one tap on Auto gives
-    static let lookStart: Float = 0.8       // and on a look
 
-    var colorOff: Bool { auto <= 0.001 && lookAmount <= 0.001 && abs(brightness) <= 0.001 && abs(contrast) <= 0.001 && abs(saturation) <= 0.001 && abs(warmth) <= 0.001 }
+    var colorOff: Bool { auto <= 0.001 && !lookOn && abs(brightness) <= 0.001 && abs(contrast) <= 0.001 && abs(saturation) <= 0.001 && abs(warmth) <= 0.001 }
+    var lookOn: Bool { look != nil && lookAmount > 0.001 }
     var geometryOff: Bool { turns % 4 == 0 && !flipped && !flippedV && abs(straighten) <= 0.001 }
     var shapeOff: Bool { crop == .original && geometryOff }
     /// Left and right are swapped, however it's turned.
@@ -171,7 +170,7 @@ struct Adjustments: Equatable {
                 t.targetNeutral = CIVector(x: 6500 - CGFloat(warmth) * 2000, y: 0)
                 out = t.outputImage ?? out
             }
-            if lookAmount > 0.001 { out = look.apply(out, amount: lookAmount) }   // last, over the other changes
+            if let look, lookAmount > 0.001 { out = look.apply(out, amount: lookAmount) }   // last, over the other changes
             out = out.cropped(to: img.extent)
         }
         guard shape else { return out }
@@ -438,15 +437,13 @@ struct AdjustPanel<Accessory: View>: View {
         return row / (max(1, (row / least - 0.5).rounded(.down)) + 0.5)
     }
 
-    /// A light or colour tool that's been changed shows its value in place of its icon; Crop and Rotate get a dot.
+    /// A changed tool has a short line under it, and a changed light or colour tool also shows its value in place of its
+    /// icon. The picked tool has the soft backing only (the user, 2026-12-17).
     private func toolButton(_ t: AdjustTool) -> some View {
         let on = t == tool
         let changed = t.isChanged(adjust)
         return Button {
-            tool = t
-            // One tap on Auto turns it on (one undo step); its slider then sets how much.
-            if t == .auto && !changed { change { $0.auto = Adjustments.autoStart } }
-            if t == .looks && !changed { change { $0.lookAmount = Adjustments.lookStart } }
+            tool = t   // only shows the tool: nothing changes until its slider moves (the user, 2026-12-17)
         } label: {
             VStack(spacing: 2) {
                 Group {
@@ -459,11 +456,6 @@ struct AdjustPanel<Accessory: View>: View {
                     }
                 }
                 .frame(width: 44, height: 24)
-                .overlay(alignment: .topTrailing) {
-                    if changed && t.value == nil && !on {
-                        Circle().fill(.secondary).frame(width: 6, height: 6)
-                    }
-                }
                 Text(t.rawValue)
                     .font(.caption2.weight(on ? .semibold : .regular))
                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -476,10 +468,7 @@ struct AdjustPanel<Accessory: View>: View {
                     .fill(on ? Color.brandSoft : .clear)
             }
             .overlay(alignment: .bottom) {
-                if on {
-                    Capsule().fill(Color.accentColor)
-                        .frame(width: 14, height: 2).padding(.bottom, 2)
-                }
+                if changed { EditedLine().padding(.bottom, 2) }
             }
             .contentShape(Rectangle())
         }
@@ -522,14 +511,13 @@ struct AdjustPanel<Accessory: View>: View {
             .disabled(!tool.isChanged(adjust))
             .accessibilityLabel("Reset \(tool.rawValue)")
             .accessibilityHint("Returns this adjustment to zero")
-            photoResetAll
             accessory()
         }
         .frame(minHeight: 44)
     }
 
     /// The light and colour header at the accessibility text sizes: the name on its own line, then the value and its
-    /// Reset, then Reset all, so nothing is cut short.
+    /// Reset, so nothing is cut short.
     private func photoColorHeaderStacked(_ path: WritableKeyPath<Adjustments, Float>) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(tool.rawValue).font(.subheadline.weight(.medium)).fixedSize(horizontal: false, vertical: true)
@@ -556,11 +544,10 @@ struct AdjustPanel<Accessory: View>: View {
                 .accessibilityHint("Returns this adjustment to zero")
                 accessory()
             }
-            photoResetAllWide
         }
     }
 
-    /// Rotate at the accessibility text sizes: the actions, then Straighten with its angle, its slider, and Reset all.
+    /// Rotate at the accessibility text sizes: the actions, then Straighten with its angle and its slider.
     private var photoRotateStacked: some View {
         VStack(alignment: .leading, spacing: 6) {
             photoRotateActions
@@ -573,36 +560,28 @@ struct AdjustPanel<Accessory: View>: View {
                     .accessibilityHidden(true)
             }
             photoStraightenSlider
-            photoResetAllWide
         }
     }
 
-    /// Reset all as a full-width text button, for the stacked layouts.
-    private var photoResetAllWide: some View {
-        Button {
-            change { $0 = Adjustments() }
-        } label: {
-            Text("Reset all").font(.footnote).frame(maxWidth: .infinity, minHeight: 44)
-        }
-        .buttonStyle(PhotoRotateButtonStyle(accent: true))
-        .disabled(adjust.isOff)
-        .accessibilityLabel("Reset all Adjust settings")
-    }
-
-    /// Filters: one tile per look, styled like the crop shapes. Picking one turns it on if it was off.
+    /// Filters: None, then one tile per look, styled like the crop shapes. Picking a look only says which; at zero it still
+    /// changes nothing until the slider moves, like Hair's colours and Eyeliner's styles (the user, 2026-12-17). None takes
+    /// the filter off and puts the slider back to zero; the slider waits, greyed, until a look is picked.
     private var lookPicker: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    ForEach(Look.allCases) { l in
-                        let on = l == adjust.look
+                    ForEach([nil] + Look.allCases.map(Optional.some), id: \.self) { (l: Look?) in
+                        let on = l == adjust.look, name = l?.rawValue ?? "None"
                         Button {
-                            change {
-                                $0.look = l
-                                if $0.lookAmount < 0.001 { $0.lookAmount = Adjustments.lookStart }
+                            // A look at zero shows nothing yet, so picking it isn't an undo step (as with Hair's colours).
+                            if adjust.lookOn {
+                                change { $0.look = l; if l == nil { $0.lookAmount = 0 } }
+                            } else {
+                                adjust.look = l
+                                adjust.lookAmount = 0
                             }
                         } label: {
-                            Text(l.rawValue)
+                            Text(name)
                                 .font(.caption2.weight(on ? .semibold : .regular))
                                 .foregroundStyle(on ? Color.accentText : Color.textSecondary)
                                 .padding(.horizontal, 12)
@@ -612,18 +591,18 @@ struct AdjustPanel<Accessory: View>: View {
                                         .fill(on ? Color.brandSoft : Color(.secondarySystemBackground))
                                 }
                                 .overlay(alignment: .bottom) {
-                                    if on { Capsule().fill(Color.accentColor).frame(width: 14, height: 2).padding(.bottom, 3) }
+                                    if on && adjust.lookOn { EditedLine().padding(.bottom, 3) }   // the filter that's on
                                 }
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Filter, \(l.rawValue)")
+                        .accessibilityLabel("Filter, \(name)")
                         .accessibilityAddTraits(on ? .isSelected : [])
-                        .id(l)
+                        .id(name)
                     }
                 }
             }
-            .onAppear { proxy.scrollTo(adjust.look, anchor: .center) }
+            .onAppear { proxy.scrollTo(adjust.look?.rawValue ?? "None", anchor: .center) }
         }
         .frame(height: 44)
         .sensoryFeedback(.selection, trigger: adjust.look)
@@ -631,6 +610,7 @@ struct AdjustPanel<Accessory: View>: View {
 
     private func photoColorSlider(_ path: WritableKeyPath<Adjustments, Float>) -> some View {
         ValueSlider(value: valueBinding(path), range: tool.range, editing: editing, showsValue: false)
+            .disabled(tool == .looks && adjust.look == nil)   // None: there's no filter to fade in
             .accessibilityLabel(tool.rawValue)
             .accessibilityValue(tool.label(adjust[keyPath: path]))
     }
@@ -660,12 +640,6 @@ struct AdjustPanel<Accessory: View>: View {
                             .background {
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                                     .fill(on ? Color.brandSoft : .clear)
-                            }
-                            .overlay(alignment: .bottom) {
-                                if on {
-                                    Capsule().fill(Color.accentColor)
-                                        .frame(width: 14, height: 2).padding(.bottom, 3)
-                                }
                             }
                             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }
@@ -727,7 +701,6 @@ struct AdjustPanel<Accessory: View>: View {
         VStack(spacing: 6) {
             HStack(spacing: 4) {
                 photoRotateActionButtons
-                if !compact { photoResetAll.padding(.leading, 4) }
             }
             .frame(minHeight: 44)
             HStack(spacing: 8) {
@@ -745,7 +718,6 @@ struct AdjustPanel<Accessory: View>: View {
                         .frame(minHeight: 18)
                         photoStraightenSlider
                     }
-                    photoResetAll
                 } else {
                     Text("Straighten").font(.subheadline.weight(.medium)).fixedSize()
                     photoStraightenSlider
@@ -771,21 +743,6 @@ struct AdjustPanel<Accessory: View>: View {
             .accessibilityLabel("Straighten")
     }
 
-    private var photoResetAll: some View {
-        Button {
-            change { $0 = Adjustments() }
-        } label: {
-            Text("Reset\nall").font(.footnote).multilineTextAlignment(.center)
-                .dynamicTypeSize(...DynamicTypeSize.xLarge)   // two lines in a 44 pt button
-                .fixedSize()
-                .padding(.horizontal, 4)
-                .frame(minWidth: 46, minHeight: 44)
-        }
-        .buttonStyle(PhotoRotateButtonStyle(accent: true))
-        .disabled(adjust.isOff)
-        .accessibilityLabel("Reset all Adjust settings")
-    }
-
     private func photoTransformButton(_ icon: String, _ title: String, _ label: String, selected: Bool? = nil,
                                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -795,9 +752,7 @@ struct AdjustPanel<Accessory: View>: View {
             }
             .frame(width: 44, height: 44)
             .overlay(alignment: .bottom) {
-                if selected == true {
-                    Capsule().fill(Color.accentColor).frame(width: 12, height: 2).padding(.bottom, 2)
-                }
+                if selected == true { EditedLine(width: 12).padding(.bottom, 2) }   // a flip that's on is an edit
             }
         }
         .buttonStyle(PhotoRotateButtonStyle(selected: selected == true))

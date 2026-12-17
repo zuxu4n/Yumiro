@@ -9,10 +9,9 @@ struct FacePanel<PositionRow: View>: View {
     let value: (FaceFeature) -> Binding<Float>
     let edited: (FaceFeature) -> Bool
     var busy = false
+    var noFace = false                               // every slider greyed, with no note under it (the user, 2026-12-17)
     var unavailable: (FaceFeature) -> String? = { _ in nil }   // why this slider can't be used now
     var whichFace: String?                           // which of several faces the sliders change, for VoiceOver; the lines on the picture show it
-    let canResetAll: Bool
-    let resetAll: () -> Void
     let editing: (Bool) -> Void                      // brackets every change
     @ViewBuilder var positionRow: () -> PositionRow  // Face › Turn has an oval on the picture instead of a slider
 
@@ -79,21 +78,22 @@ struct FacePanel<PositionRow: View>: View {
             ? "Left: \(words.negative). Zero is neutral. Right: \(words.positive)."
             : "Negative: \(words.negative). Zero is neutral. Positive: \(words.positive)."
         return FocusedSlider(name: "\(area.rawValue), \(f.title)", resetLabel: "Reset \(area.rawValue) \(f.title)",
-                             hint: [whichFace, f.explanation, range].compactMap { $0 }.joined(separator: " "), value: value(f), range: f.range,
-                             unavailable: busy || unavailable(f) != nil, editing: editing)
+                             hint: [noFace ? "No face found in this photo." : whichFace, f.explanation, range].compactMap { $0 }.joined(separator: " "),
+                             value: value(f), range: f.range,
+                             unavailable: busy || noFace || unavailable(f) != nil, editing: editing)
     }
 
     private func footer(_ f: FaceFeature) -> some View {
-        PanelFooter(canResetAll: canResetAll && !busy, resetAll: resetAll, note: busy ? nil : unavailable(f))
+        PanelFooter(note: busy || noFace ? nil : unavailable(f))
     }
 }
 
 extension FacePanel where PositionRow == EmptyView {
     /// Without Turn, for a picture that has no oval to drag.
     init(area: Binding<FaceArea>, subtabs: Binding<[FaceArea: String]>, value: @escaping (FaceFeature) -> Binding<Float>,
-         edited: @escaping (FaceFeature) -> Bool, whichFace: String?, canResetAll: Bool, resetAll: @escaping () -> Void, editing: @escaping (Bool) -> Void) {
+         edited: @escaping (FaceFeature) -> Bool, whichFace: String?, editing: @escaping (Bool) -> Void) {
         self.init(area: area, subtabs: subtabs, offers: { $0 != .position }, value: value, edited: edited, whichFace: whichFace,
-                  canResetAll: canResetAll, resetAll: resetAll, editing: editing, positionRow: { EmptyView() })
+                  editing: editing, positionRow: { EmptyView() })
     }
 }
 
@@ -147,48 +147,14 @@ struct FocusedSlider: View {
     }
 }
 
-/// A panel's last row: Reset all, and beside it why a slider can't be used, if it can't. Nothing else goes under a
-/// slider: what it does is in its name and, for VoiceOver, its hint.
+/// Under a slider, only why it can't be used, and only when it can't: nothing else goes there (what a slider does is in
+/// its name and, for VoiceOver, its hint). There's no Reset all and no "No face found" line (the user, 2026-12-17); each
+/// slider has its own reset, and Undo takes back the rest.
 struct PanelFooter: View {
-    let canResetAll: Bool
-    let resetAll: () -> Void
     var note: String?
-    var resetHint = ""
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        FooterStack {
-            FooterNote(text: note)
-            PanelTextButton(title: "Reset all", action: resetAll)
-                .disabled(!canResetAll)
-                .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : FaceControlLayout.accessoryWidth, alignment: .trailing)
-                .accessibilityHint(resetHint)
-        }
-        .frame(minHeight: FaceControlLayout.footerHeight)
-    }
-}
-
-/// The left side of a footer. It keeps its width when there's nothing to say, so the button stays at the right.
-struct FooterNote: View {
-    let text: String?
-
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.clear.frame(height: 0)
-            if let text { HintText(text) }
-        }
-    }
-}
-
-/// Footers (a note beside Reset all) stack at the accessibility text sizes, where they can't share a row.
-struct FooterStack<Content: View>: View {
-    @ViewBuilder var content: () -> Content
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        let layout = dynamicTypeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
-        layout { content() }
+        if let note { HintText(note) }
     }
 }
 
@@ -261,8 +227,19 @@ struct PhotoEditorTopBarButtonStyle: ButtonStyle {
     }
 }
 
+/// The short line under a tile or pill whose option has edits: tools, Adjust's tools, the rails' parts and options, and a
+/// filter that's on. It no longer marks the pick, which the soft backing shows (the user, 2026-12-17).
+struct EditedLine: View {
+    var width: CGFloat = 14
+
+    var body: some View {
+        Capsule().fill(Color.accentColor).frame(width: width, height: 2).accessibilityHidden(true)
+    }
+}
+
 /// A choice in a rail: a category is its icon over its name, like Adjust's tiles, and shares the rail's width with the
-/// others; an option is its name in a pill.
+/// others; an option is its name in a pill. The picked one has the soft backing; a short line under it means it has
+/// edits (the user, 2026-12-17: the backing already shows the pick, so the line took the dot's place).
 struct FaceNavigationButton: View {
     let title: String
     var icon: String?
@@ -286,12 +263,6 @@ struct FaceNavigationButton: View {
     private func tile(_ icon: String) -> some View {
         VStack(spacing: 2) {
             StudioIcon(icon, size: iconSize, selected: selected)
-                .overlay(alignment: .topTrailing) {
-                    if edited {
-                        Circle().fill(Color.secondary).frame(width: 6, height: 6).offset(x: 6, y: -1)
-                            .accessibilityHidden(true)
-                    }
-                }
             Text(title)
                 .font(.caption2.weight(selected ? .semibold : .regular))
                 .lineLimit(1).fixedSize()
@@ -305,9 +276,7 @@ struct FaceNavigationButton: View {
                 .fill(selected ? Color.brandSoft : .clear)
         }
         .overlay(alignment: .bottom) {
-            if selected {
-                Capsule().fill(Color.accentColor).frame(width: 14, height: 2).padding(.bottom, 2)
-            }
+            if edited { EditedLine().padding(.bottom, 2) }
         }
         .contentShape(Rectangle())
     }
@@ -317,10 +286,6 @@ struct FaceNavigationButton: View {
             Text(title)
                 .font((category ? Font.subheadline : Font.footnote).weight(selected ? .semibold : .regular))
                 .lineLimit(1).fixedSize()
-            if edited {
-                Circle().fill(Color.secondary).frame(width: 6, height: 6)
-                    .accessibilityHidden(true)
-            }
         }
         .foregroundStyle(selected ? Color.accentText : Color.textSecondary)
         .padding(.horizontal, Space.m)
@@ -332,10 +297,7 @@ struct FaceNavigationButton: View {
                 .fill(selected ? Color.brandSoft : .clear)
         }
         .overlay(alignment: .bottom) {
-            if selected {
-                Capsule().fill(Color.accentColor).frame(width: 14, height: 2)
-                    .padding(.bottom, 3)
-            }
+            if edited { EditedLine().padding(.bottom, 3) }
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())

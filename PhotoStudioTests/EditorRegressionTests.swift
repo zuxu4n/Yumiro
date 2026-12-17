@@ -16,41 +16,19 @@ final class EditorRegressionTests: XCTestCase {
     private let face = FaceGeometry(box: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), contour: [], leftEye: [], rightEye: [],
                                     leftBrow: [], rightBrow: [], outerLips: [], nose: [])
 
-    func testOpeningInSmoothTracksTheAutomaticEditAndSupportsUndoRedo() async throws {
+    func testOpeningSmoothChangesNothing() async throws {
         let model = EditorModel()
         await model.load(data: try photoData())
         model.showFaces([face])
-        model.tool = .smooth
-        model.toolShown(.smooth)
-
-        XCTAssertNil(model.error)
-        XCTAssertEqual(model.smooth, model.smoothStart)
-        XCTAssertTrue(model.edited, "Closing must warn about the smoothing that will be saved.")
-        XCTAssertTrue(model.canUndo)
-
-        await model.undo()
-        XCTAssertEqual(model.smooth, 0)
-        XCTAssertTrue(model.canRedo)
-        await model.redo()
-        XCTAssertEqual(model.smooth, model.smoothStart)
-        model.close()
-    }
-
-    func testEnteringSmoothAppliesTheDefaultOnlyOncePerPhoto() async throws {
-        let model = EditorModel()
-        await model.load(data: try photoData())
-        model.toolShown(.smooth)
-        XCTAssertEqual(model.smooth, 0)
-        XCTAssertFalse(model.edited, "Without a face there is nothing to smooth, so opening Smooth isn't an edit.")
-        model.showFaces([face])
-
-        model.toolShown(.smooth)
-        XCTAssertTrue(model.canUndo)
-        await model.undo()
-        model.toolShown(.smooth)
-
-        XCTAssertEqual(model.smooth, 0, "Returning to Smooth must preserve an undone default.")
-        XCTAssertFalse(model.canUndo)
+        for _ in 0..<2 {   // and again on coming back
+            model.tool = .smooth
+            model.toolShown(.smooth)
+            XCTAssertEqual(model.smooth, 0, "Smooth waits for its slider (the user, 2026-12-17)")
+            XCTAssertFalse(model.edited)
+            XCTAssertFalse(model.canUndo)
+            model.tool = .face
+            model.toolShown(.face)
+        }
         model.close()
     }
 
